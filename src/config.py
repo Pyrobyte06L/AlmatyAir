@@ -1,0 +1,35 @@
+# нужно чтобы данные из openaq приходили и читались в наших ноутбуках
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+ARTIFACTS_DIR = ROOT / "artifacts"
+FIGURES_DIR = ROOT / "reports" / "figures"
+
+for d in (RAW_DIR, PROCESSED_DIR, ARTIFACTS_DIR, FIGURES_DIR):
+    d.mkdir(parents=True, exist_ok=True)
+
+load_dotenv(ROOT / ".env")
+OPENAQ_API_KEY = os.getenv("OPENAQ_API_KEY")
+
+ALMATY_CENTER = (43.2389, 76.8897)            # (широта, долгота)
+ALMATY_BBOX = (43.15, 76.70, 43.40, 77.15)    # (юг, запад, север, восток)
+
+TZ_LOCAL = "Asia/Almaty"
+START_DATE = "2023-09-01"
+END_DATE = "2026-10-31"
+
+SENSOR_COMMUNITY_API = "https://data.sensor.community"
+SENSOR_COMMUNITY_ARCHIVE = "https://archive.sensor.community"
+
+OPENAQ_BASE = "https://api.openaq.org/v3"
+OPENAQ_REFERENCE_LOCATION_ID = 8876
+
+OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
+OPEN_METEO_FORECAST = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_AIR_QUALITY = "https://air-quality-api.open-meteo.com/v1/air-quality"
+OPEN_METEO_ELEVATION = "https://api.open-meteo.com/v1/elevation"
