@@ -20,8 +20,9 @@ ALMATY_CENTER = (43.2389, 76.8897)            # (широта, долгота)
 ALMATY_BBOX = (43.15, 76.70, 43.40, 77.15)    # (юг, запад, север, восток)
 
 TZ_LOCAL = "Asia/Almaty"
-START_DATE = "2023-09-01"
-END_DATE = "2026-10-31"
+CALIBRATION_START = "2024-04-24"
+CALIBRATION_END = "2025-11-14"
+NETWORK_START = "2025-12-01"
 
 SENSOR_COMMUNITY_API = "https://data.sensor.community"
 SENSOR_COMMUNITY_ARCHIVE = "https://archive.sensor.community"
