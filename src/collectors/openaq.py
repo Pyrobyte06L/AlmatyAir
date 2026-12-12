@@ -17,17 +17,31 @@ PARAMS = {
     "relativehumidity": "rh_sensor_id",
 }
 
+HOURS_DIR = config.RAW_DIR / "openaq_hours"   # сюда кладём по файлу на сенсор
+CHUNK_DAYS = 40      # 40 дней = 960 часов, это меньше 1000 строк, значит, один запрос = одна страница
+PAUSE_S = 1.1        # пауза между запросами: ~55 в минуту, чтобы не упираться в лимит 60
 
 def get(path, params=None, retries=5):
     url = f"{config.OPENAQ_BASE}{path}"
     for attempt in range(retries):
-        r = requests.get(url, headers=HEADERS, params=params, timeout=30)
+        try:
+            r = requests.get(url, headers=HEADERS, params=params, timeout=30)
+        except requests.exceptions.RequestException as e:
+            # пропал интернет, сервер не ответил вовремя и т.п. — ждём и пробуем снова
+            wait = 10 * (attempt + 1)
+            print(f"Network error ({type(e).__name__}), waiting {wait} s (attempt {attempt + 1}/{retries})")
+            time.sleep(wait)
+            continue
         if r.status_code == 429 or r.status_code >= 500:
-            wait = max(1, int(r.headers.get("x-ratelimit-reset", 10 * (attempt + 1))))
+            try:
+                wait = max(1, int(float(r.headers.get("x-ratelimit-reset", 0))))
+            except ValueError:
+                wait = 0
+            wait = wait or 10 * (attempt + 1)
             print(f"HTTP {r.status_code}, waiting {wait} s (attempt {attempt + 1}/{retries})")
             time.sleep(wait)
             continue
-        r.raise_for_status()   
+        r.raise_for_status()
         return r.json()
     raise RuntimeError(f"OpenAQ request failed after {retries} attempts: {url}")
 
@@ -106,5 +120,100 @@ def main():
     print(f"Saved: {out}")
 
 
+def to_utc(t):
+    # приводим любое время к UTC: если пояса нет - назначаем UTC, если есть - переводим в UTC
+    t = pd.Timestamp(t)
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+def fetch_hours(sensor_id, start, end):
+    # почасовые значения одного сенсора за период [start, end), кусками по CHUNK_DAYS дней
+    rows = []
+    t0 = to_utc(start)
+    t_end = to_utc(end)
+    while t0 < t_end:
+        t1 = min(t0 + pd.Timedelta(days=CHUNK_DAYS), t_end)
+        data = get(f"/sensors/{sensor_id}/hours", {
+            "datetime_from": t0.isoformat(),
+            "datetime_to": t1.isoformat(),
+            "limit": PAGE_LIMIT,
+        })
+        for r in data["results"]:
+            rows.append({
+                "sensor_id": sensor_id,
+                "time_utc": r["period"]["datetimeFrom"]["utc"],   # начало часа
+                "value": r["value"],
+                "coverage_pct": (r.get("coverage") or {}).get("percentComplete"),
+            })
+        time.sleep(PAUSE_S)
+        t0 = t1
+
+    df = pd.DataFrame(rows, columns=["sensor_id", "time_utc", "value", "coverage_pct"])
+    df["time_utc"] = pd.to_datetime(df["time_utc"], utc=True)
+    # на стыке кусков один и тот же час может прийти дважды — убираем дубли
+    return df.drop_duplicates(["sensor_id", "time_utc"]).sort_values("time_utc").reset_index(drop=True)
+
+def build_jobs(locs):
+    # список заданий (sensor_id, начало, конец, метка периода)
+    calib_start = config.CALIBRATION_START
+    calib_end = pd.Timestamp(config.CALIBRATION_END) + pd.Timedelta(days=1)   # включаем последний день
+    today = pd.Timestamp.now(tz="UTC").floor("h")
+    jobs = []
+
+    # эталон: только PM2.5, период калибровки
+    ref = locs[locs["location_id"] == config.OPENAQ_REFERENCE_LOCATION_ID].iloc[0]
+    jobs.append((int(ref["pm25_sensor_id"]), calib_start, calib_end, "calib"))
+
+    # станции рядом с эталоном: все четыре параметра, период калибровки
+    near = locs[locs["location_id"].isin(config.CALIBRATION_LOCATION_IDS)]
+    for _, row in near.iterrows():
+        for col in PARAMS.values():
+            if pd.notna(row[col]):
+                jobs.append((int(row[col]), calib_start, calib_end, "calib"))
+
+    # вся сеть AirGradient: PM2.5 с начала периода сети по сегодня
+    ag = locs[locs["provider"] == "AirGradient"]
+    for sid in ag["pm25_sensor_id"].dropna():
+        jobs.append((int(sid), config.NETWORK_START, today, "network"))
+    return jobs
+
+
+def download_all():
+    HOURS_DIR.mkdir(parents=True, exist_ok=True)
+    locs = pd.read_parquet(config.PROCESSED_DIR / "locations.parquet")
+    jobs = build_jobs(locs)
+    print(f"Sensor downloads planned: {len(jobs)}")
+    failed = []
+
+    for i, (sid, start, end, period) in enumerate(jobs, 1):
+        path = HOURS_DIR / f"{sid}_{period}.parquet"
+        if path.exists():
+            continue
+        try:
+            df = fetch_hours(sid, start, end)
+        except Exception as e:
+            # один проблемный сенсор не должен останавливать всё скачивание
+            print(f"[{i}/{len(jobs)}] sensor {sid} ({period}): FAILED ({type(e).__name__}: {e})")
+            failed.append(sid)
+            continue
+        # пишем во временный файл и только потом переименовываем,
+        # чтобы при обрыве на диске не остался недописанный файл
+        tmp = path.with_name(path.name + ".tmp")
+        df.to_parquet(tmp, index=False)
+        tmp.replace(path)
+        print(f"[{i}/{len(jobs)}] sensor {sid} ({period}): {len(df)} hours")
+
+    print(f"Done. Files in {HOURS_DIR}: {len(list(HOURS_DIR.glob('*.parquet')))}")
+    if failed:
+        print(f"Failed sensors ({len(failed)}): {failed}. Run the same command again to retry them.")
+
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    step = sys.argv[1] if len(sys.argv) > 1 else "locations"
+    if step == "locations":
+        main()
+    elif step == "hours":
+        download_all()
+    else:
+        print(f"Unknown step: {step}. Use 'locations' or 'hours'.")

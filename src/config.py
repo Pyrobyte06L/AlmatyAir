@@ -34,3 +34,7 @@ OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 OPEN_METEO_FORECAST = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_AIR_QUALITY = "https://air-quality-api.open-meteo.com/v1/air-quality"
 OPEN_METEO_ELEVATION = "https://api.open-meteo.com/v1/elevation"
+
+
+# станции рядом с эталоном: на них учим калибровку (Clarity KBTU, Clarity Respublika 4, AirGradient Qapparov)
+CALIBRATION_LOCATION_IDS = [2812687, 2812784, 3243331]   # KBTU (Clarity), Respublika 4 (Clarity), Qapparov (AirGradient)
