@@ -38,3 +38,7 @@ OPEN_METEO_ELEVATION = "https://api.open-meteo.com/v1/elevation"
 
 # станции рядом с эталоном: на них учим калибровку (Clarity KBTU, Clarity Respublika 4, AirGradient Qapparov)
 CALIBRATION_LOCATION_IDS = [2812687, 2812784, 3243331]   # KBTU (Clarity), Respublika 4 (Clarity), Qapparov (AirGradient)
+
+# известные поломки датчиков: location_id -> (начало, конец) периода, который не используем
+# KBTU (Clarity): с апреля по сентябрь 2025 корреляция с эталоном около нуля
+KNOWN_FAULTS = {2812687: ("2025-04-01", "2025-09-30")}

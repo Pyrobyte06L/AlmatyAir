@@ -208,6 +208,128 @@ def download_all():
 
 
 
+# ---------- часть 3: сборка таблиц ----------
+COL_NAMES = {"pm25_sensor_id": "pm25", "pm10_sensor_id": "pm10",
+             "temp_sensor_id": "temp", "rh_sensor_id": "rh"}
+VALID_RANGE = {"pm25": (0, 1000), "pm10": (0, 1000), "temp": (-50, 60), "rh": (0, 100)}
+MIN_COVERAGE = 50     # час оставляем, если в нём хотя бы 50% от обычного для этого сенсора числа измерений
+MAX_GAP_H = 2         # дыры до 2 часов подряд заполняем, длинные оставляем пустыми
+MIN_SHARE = 0.30      # станции, у которых данные меньше чем за 30% часов периода, выкидываем
+REF_SHIFT_H = 1       # на сколько часов сдвигаем эталон, чтобы его время совпало с датчиками
+
+
+def sensor_map(locs):
+    # таблица соответствия: sensor_id -> location_id и параметр (pm25, pm10, temp, rh)
+    m = locs.melt(id_vars="location_id", value_vars=list(COL_NAMES),
+                  var_name="col", value_name="sensor_id").dropna(subset=["sensor_id"])
+    m["param"] = m["col"].map(COL_NAMES)
+    m["sensor_id"] = m["sensor_id"].astype(int)
+    return m[["sensor_id", "location_id", "param"]]
+
+def load_raw():
+    # читаем все скачанные файлы; метку периода (calib / network) берём из имени файла
+    frames = []
+    for path in sorted(HOURS_DIR.glob("*.parquet")):
+        df = pd.read_parquet(path)
+        if df.empty:
+            continue
+        df["period"] = path.stem.split("_")[1]
+        frames.append(df)
+    raw = pd.concat(frames, ignore_index=True)
+    raw["sensor_id"] = raw["sensor_id"].astype(int)
+    return raw
+
+def clean_long(raw, smap):
+    df = raw.merge(smap, on="sensor_id", how="inner")
+    n0 = len(df)
+
+    # полноту часа сравниваем с обычной для этого же сенсора: у Clarity OpenAQ ожидает больше
+    # измерений, чем датчик присылает, поэтому абсолютные 50% у него не набираются никогда
+    typical = df.groupby("sensor_id")["coverage_pct"].transform("median")
+    rel = df["coverage_pct"] / typical
+    df = df[rel.isna() | (rel >= MIN_COVERAGE / 100)]
+
+    n1 = len(df)
+    # невозможные значения: границы свои для каждого параметра
+    lo = df["param"].map(lambda p: VALID_RANGE[p][0])
+    hi = df["param"].map(lambda p: VALID_RANGE[p][1])
+    df = df[df["value"].between(lo, hi)]
+    print(f"Raw rows: {n0}; low coverage removed: {n0 - n1}; out of range removed: {n1 - len(df)}")
+    return df
+
+def fill_short_gaps(s, max_gap=MAX_GAP_H):
+    # заполняем только короткие дыры (до max_gap часов подряд) внутри ряда
+    isna = s.isna()
+    run_id = (isna != isna.shift()).cumsum()            # номер «отрезка» одинаковых значений isna
+    run_len = isna.groupby(run_id).transform("size")    # длина отрезка, в котором стоит каждая точка
+    filled = s.interpolate(limit_area="inside")         # линейная интерполяция только между значениями
+    return s.where(~isna | (run_len > max_gap), filled)
+
+def to_wide(df):
+    wide = df.pivot_table(index=["location_id", "period", "time_utc"], columns="param",
+                          values="value", aggfunc="mean")
+    for p in VALID_RANGE:              # колонки нужны всегда, даже если параметр есть не у всех
+        if p not in wide.columns:
+            wide[p] = float("nan")
+    wide = wide[list(VALID_RANGE)]
+    wide.columns.name = None
+
+    out = []
+    for (loc, period), g in wide.groupby(level=["location_id", "period"]):
+        g = g.droplevel(["location_id", "period"])
+        full = pd.date_range(g.index.min(), g.index.max(), freq="h")   # все часы подряд, без пропусков
+        g = g.reindex(full).apply(fill_short_gaps).dropna(how="all")
+        g.index.name = "time_utc"
+        g = g.reset_index()
+        g.insert(0, "location_id", loc)
+        g.insert(1, "period", period)
+        out.append(g)
+    return pd.concat(out, ignore_index=True)
+
+def period_hours(period):
+    # сколько часов длится период целиком
+    if period == "calib":
+        start = to_utc(config.CALIBRATION_START)
+        end = to_utc(config.CALIBRATION_END) + pd.Timedelta(days=1)
+    else:
+        start = to_utc(config.NETWORK_START)
+        end = pd.Timestamp.now(tz="UTC").floor("h")
+    return (end - start) / pd.Timedelta(hours=1)
+
+
+def drop_sparse(wide, locs):
+    share = (wide.dropna(subset=["pm25"]).groupby(["location_id", "period"])
+             .size().reset_index(name="hours"))
+    share["share"] = share["hours"] / share["period"].map(period_hours)
+    dropped = share[share["share"] < MIN_SHARE].merge(locs[["location_id", "name"]], on="location_id")
+    for _, r in dropped.iterrows():
+        print(f"Dropped (only {r['share']:.0%} of hours): {r['location_id']} {r['name']} ({r['period']})")
+    keep = share.loc[share["share"] >= MIN_SHARE, ["location_id", "period"]]
+    return wide.merge(keep, on=["location_id", "period"])
+
+def build_tables():
+    locs = pd.read_parquet(config.PROCESSED_DIR / "locations.parquet")
+    df = clean_long(load_raw(), sensor_map(locs))
+    wide = drop_sparse(to_wide(df), locs)
+
+    is_ref = wide["location_id"] == config.OPENAQ_REFERENCE_LOCATION_ID
+    reference = wide.loc[is_ref, ["time_utc", "pm25"]].rename(columns={"pm25": "pm25_ref"})
+
+    # проверка сдвигов показала: эталон AirNow подписывает тот же час на 1 час раньше,
+    # чем Clarity и AirGradient (максимум корреляции при сдвиге -1) - выравниваем по датчикам
+    reference["time_utc"] = reference["time_utc"] + pd.Timedelta(hours=REF_SHIFT_H)
+
+    sensors = wide.loc[~is_ref].reset_index(drop=True)
+
+    reference.to_parquet(config.PROCESSED_DIR / "reference_hourly.parquet", index=False)
+    sensors.to_parquet(config.PROCESSED_DIR / "sensor_hourly.parquet", index=False)
+
+    print(f"reference_hourly: {len(reference)} rows, {reference['time_utc'].min()} .. {reference['time_utc'].max()}")
+    print(f"sensor_hourly: {len(sensors)} rows")
+    print(sensors.groupby("period").agg(locations=("location_id", "nunique"), rows=("time_utc", "size"), start=("time_utc", "min"), end=("time_utc", "max")))
+    print(sensors[["pm25", "pm10", "temp", "rh"]].describe().round(1))
+
+
 if __name__ == "__main__":
     import sys
     step = sys.argv[1] if len(sys.argv) > 1 else "locations"
@@ -215,5 +337,7 @@ if __name__ == "__main__":
         main()
     elif step == "hours":
         download_all()
+    elif step == "tables":
+        build_tables()
     else:
-        print(f"Unknown step: {step}. Use 'locations' or 'hours'.")
+        print(f"Unknown step: {step}. Use 'locations', 'hours' or 'tables'.")
