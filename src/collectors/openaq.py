@@ -245,7 +245,12 @@ def clean_long(raw, smap):
 
     # полноту часа сравниваем с обычной для этого же сенсора: у Clarity OpenAQ ожидает больше
     # измерений, чем датчик присылает, поэтому абсолютные 50% у него не набираются никогда
-    typical = df.groupby("sensor_id")["coverage_pct"].transform("median")
+    # Эталон уже после выравнивания должен оставаться в обучающей части.
+    cutoff = df["period"].map({"calib": to_utc(config.CALIBRATION_TEST),
+                               "network": to_utc(config.VALIDATION_START)})
+    shift = df.location_id.eq(config.OPENAQ_REFERENCE_LOCATION_ID).astype(int) * REF_SHIFT_H
+    train = df.time_utc + pd.to_timedelta(shift, unit="h") < cutoff
+    typical = df.coverage_pct.where(train).groupby([df.sensor_id, df.period]).transform("median")
     rel = df["coverage_pct"] / typical
     df = df[rel.isna() | (rel >= MIN_COVERAGE / 100)]
 
@@ -265,7 +270,7 @@ def fill_short_gaps(s, max_gap=MAX_GAP_H):
     filled = s.interpolate(limit_area="inside")         # линейная интерполяция только между значениями
     return s.where(~isna | (run_len > max_gap), filled)
 
-def to_wide(df):
+def to_wide(df, interpolate=False):
     wide = df.pivot_table(index=["location_id", "period", "time_utc"], columns="param",
                           values="value", aggfunc="mean")
     for p in VALID_RANGE:              # колонки нужны всегда, даже если параметр есть не у всех
@@ -278,7 +283,10 @@ def to_wide(df):
     for (loc, period), g in wide.groupby(level=["location_id", "period"]):
         g = g.droplevel(["location_id", "period"])
         full = pd.date_range(g.index.min(), g.index.max(), freq="h")   # все часы подряд, без пропусков
-        g = g.reindex(full).apply(fill_short_gaps).dropna(how="all")
+        g = g.reindex(full)
+        if interpolate and period == "calib" and loc != config.OPENAQ_REFERENCE_LOCATION_ID:
+            g = g.apply(fill_short_gaps)
+        g["pm25_missing"] = g.pm25.isna()
         g.index.name = "time_utc"
         g = g.reset_index()
         g.insert(0, "location_id", loc)
@@ -286,31 +294,23 @@ def to_wide(df):
         out.append(g)
     return pd.concat(out, ignore_index=True)
 
-def period_hours(period):
-    # сколько часов длится период целиком
-    if period == "calib":
-        start = to_utc(config.CALIBRATION_START)
-        end = to_utc(config.CALIBRATION_END) + pd.Timedelta(days=1)
-    else:
-        start = to_utc(config.NETWORK_START)
-        end = pd.Timestamp.now(tz="UTC").floor("h")
-    return (end - start) / pd.Timedelta(hours=1)
-
-
 def drop_sparse(wide, locs):
-    share = (wide.dropna(subset=["pm25"]).groupby(["location_id", "period"])
-             .size().reset_index(name="hours"))
-    share["share"] = share["hours"] / share["period"].map(period_hours)
+    # Не используем будущие месяцы при отборе. Новые станции оставляем для инференса.
+    ends = {"calib": to_utc(config.CALIBRATION_TEST), "network": to_utc(config.VALIDATION_START)}
+    valid = wide.dropna(subset=["pm25"])
+    train = valid[valid.time_utc < valid.period.map(ends)]
+    share = train.groupby(["location_id", "period"]).time_utc.agg(hours="size", first="min").reset_index()
+    share["share"] = share.hours / ((share.period.map(ends) - share["first"]) / pd.Timedelta(hours=1))
     dropped = share[share["share"] < MIN_SHARE].merge(locs[["location_id", "name"]], on="location_id")
     for _, r in dropped.iterrows():
         print(f"Dropped (only {r['share']:.0%} of hours): {r['location_id']} {r['name']} ({r['period']})")
-    keep = share.loc[share["share"] >= MIN_SHARE, ["location_id", "period"]]
-    return wide.merge(keep, on=["location_id", "period"])
+    keys = ["location_id", "period"]
+    return wide.merge(dropped[keys], on=keys, how="left_anti")
 
-def build_tables():
+def build_tables(observed=False):
     locs = pd.read_parquet(config.PROCESSED_DIR / "locations.parquet")
     df = clean_long(load_raw(), sensor_map(locs))
-    wide = drop_sparse(to_wide(df), locs)
+    wide = drop_sparse(to_wide(df, interpolate=not observed), locs)
 
     is_ref = wide["location_id"] == config.OPENAQ_REFERENCE_LOCATION_ID
     reference = wide.loc[is_ref, ["time_utc", "pm25"]].rename(columns={"pm25": "pm25_ref"})
@@ -321,8 +321,10 @@ def build_tables():
 
     sensors = wide.loc[~is_ref].reset_index(drop=True)
 
-    reference.to_parquet(config.PROCESSED_DIR / "reference_hourly.parquet", index=False)
-    sensors.to_parquet(config.PROCESSED_DIR / "sensor_hourly.parquet", index=False)
+    directory = config.PROCESSED_DIR / "observed" if observed else config.PROCESSED_DIR
+    directory.mkdir(exist_ok=True)
+    reference.to_parquet(directory / "reference_hourly.parquet", index=False)
+    sensors.to_parquet(directory / "sensor_hourly.parquet", index=False)
 
     print(f"reference_hourly: {len(reference)} rows, {reference['time_utc'].min()} .. {reference['time_utc'].max()}")
     print(f"sensor_hourly: {len(sensors)} rows")
@@ -337,7 +339,7 @@ if __name__ == "__main__":
         main()
     elif step == "hours":
         download_all()
-    elif step == "tables":
-        build_tables()
+    elif step in ("tables", "observed"):
+        build_tables(observed=step == "observed")
     else:
-        print(f"Unknown step: {step}. Use 'locations', 'hours' or 'tables'.")
+        print(f"Unknown step: {step}. Use 'locations', 'hours', 'tables' or 'observed'.")

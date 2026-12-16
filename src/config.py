@@ -23,6 +23,9 @@ TZ_LOCAL = "Asia/Almaty"
 CALIBRATION_START = "2024-04-24"
 CALIBRATION_END = "2025-11-14"
 NETWORK_START = "2025-12-01"
+CALIBRATION_TEST = "2025-07-01"
+VALIDATION_START = "2026-09-01"
+TEST_START = "2026-10-01"
 
 SENSOR_COMMUNITY_API = "https://data.sensor.community"
 SENSOR_COMMUNITY_ARCHIVE = "https://archive.sensor.community"
@@ -34,6 +37,8 @@ OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 OPEN_METEO_FORECAST = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_AIR_QUALITY = "https://air-quality-api.open-meteo.com/v1/air-quality"
 OPEN_METEO_ELEVATION = "https://api.open-meteo.com/v1/elevation"
+OPEN_METEO_RUNS = "https://single-runs-api.open-meteo.com/v1/forecast"
+WEATHER_POINTS = {"center": ALMATY_CENTER, "south": (43.17, 76.93), "north": (43.34, 76.95)}
 
 
 # станции рядом с эталоном: на них учим калибровку (Clarity KBTU, Clarity Respublika 4, AirGradient Qapparov)
