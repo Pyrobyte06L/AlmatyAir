@@ -33,9 +33,11 @@ def experiment(group, name, **params):
     mlflow.set_experiment(group)
     with mlflow.start_run(run_name=name) as run:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=c.ROOT, text=True).strip()
-        mlflow.set_tags({"revision": revision, "data_sha256": snapshot()})
+        diff = subprocess.check_output(["git", "diff", "HEAD", "--", "src"], cwd=c.ROOT)
+        mlflow.set_tags({"revision": revision, "data_sha256": snapshot(),
+                         "source_diff_sha256": hashlib.sha256(diff).hexdigest()})
         mlflow.log_params(dict(seed=SEED, validation=c.VALIDATION_START, test=c.TEST_START,
-                               calibration_test=c.CALIBRATION_TEST, **params))
+                               calibration_test=c.CALIBRATION_TEST) | params)
         mlflow.log_artifact(str(c.ROOT / "requirements.txt"))
         yield run.info.run_id
 

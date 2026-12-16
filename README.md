@@ -1,1 +1,88 @@
 # AlmatyAir
+
+## Backend models
+
+Run from the repository root in an isolated **Python 3.11** environment.
+Install with `python -m pip install -r requirements.txt`. The [project plan](docs/PLAN.md)
+defines the time splits and acceptance criteria. Do not use a random row split.
+
+### Inputs
+
+Unpack the team archive into `data/` (not `src/data/`). Keep the original
+`processed/locations.parquet` and `raw/openaq_hours/*.parquet`. No OpenAQ key
+or re-download is needed for offline training. Keep all credentials in the local
+`.env` only. Use an [OSM extract](https://download.geofabrik.de/asia/kazakhstan.html)
+at `data/raw/osm/kazakhstan.osm.pbf` for the large building and industrial layers.
+OSMnx caches boundary, road and power queries. The weather archive is resumable;
+finish it before comparing models. Do not run two collectors on the same range.
+
+```sh
+python -m src.collectors.weather archive
+python -m src.collectors.weather runs --workers 4
+python -m src.collectors.cams
+python -m src.collectors.osm
+python -m src.collectors.openaq observed
+python -m src.processing.eda
+python -m unittest discover -s tests
+```
+
+The observed tables preserve missing targets in `data/processed/observed/`.
+The original interpolated tables are not training targets. Station and grid
+features are joined from `geography.parquet` by location ID (negative for cells).
+All time keys are UTC. Local days and calendar features use Asia/Almaty.
+
+### Training and tracking
+
+```sh
+python -m src.models.calibration
+python -m src.models.forecast hourly
+python -m src.models.forecast daily
+python -m src.models.mapping
+python -m src.models.clusters
+python -m src.models.faults
+```
+
+The calibration transfer check failed on Qapparov. This snapshot uses observed
+AirGradient readings, not Clarity corrections. Reassess this decision if an
+updated calibration passes transfer. M1, M3 and M4 include their own holdout
+reports; do not tune on those reports. M2 selects by September validation MAE
+(hourly priority: h=0–6). Run `python -m src.models.evaluation` **once** after
+freezing the selection and completing the weather archive through the test period.
+Training uses a disk-backed matrix; scratch files and fitted joblib bundles live
+under `artifacts/`. Only load locally trained, trusted bundles.
+
+View runs locally with
+`mlflow ui --backend-store-uri sqlite:///artifacts/mlflow/tracking.db`.
+This is a training database, **not** the updater's publication database.
+See [reports/figures](reports/figures) for tracked comparisons and plots.
+
+### Forecast contract
+
+`src.models.inference.batch(issue, observations, geography, weather, cams=None)`
+returns hourly station, daily station and hourly grid DataFrames. Supply a
+timezone-aware hour, a wide UTC station matrix of readings available by T+10 min,
+geography indexed by location ID, and forecast runs in the format returned by
+`src.features.forecast.load_runs`. Supply all station columns, even if missing.
+The current target is [T,T+1h); T itself is never an observed input. A missing
+weather forecast triggers E3. Unsupported grid cells have no PM2.5 estimate.
+SHAP values explain model output, not physical causes.
+
+* Historical sensor arrival times are unavailable: the primary simulation assumes
+  the last completed hour is available. Validation also simulates 1–2 hours of delay.
+* [Open-Meteo Single Runs](https://open-meteo.com/en/docs/single-runs-api):
+  ECMWF IFS, simulated publication at initialization +6h, with +8h sensitivity.
+  Historical runs may include hindcasts. ERA5 is not future forecast weather.
+* [CAMS via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) provides
+  a continuous history without release times. It is **not** a verified historical
+  forecast. E7 requires `data/processed/cams_runs/*.parquet` with UTC
+  `init_at, available_at, time_utc` and `pm25_cams` from identifiable releases.
+* [EPA PM2.5 categories](https://aqs.epa.gov/aqsweb/documents/codetables/aqi_breakpoints.html)
+  are daily categories. Hourly category agreement is a concentration-band proxy,
+  not a regulatory AQI. Day labels use complete local days only.
+* Heating flags use the Almaty city announcements for [October 2025](https://www.gov.kz/org/almaty/press/news/details/1082126),
+  [April 2026](https://www.gov.kz/org/almaty/press/news/details/1194183?lang=ru)
+  and [October 2026](https://www.gov.kz/org/almaty/press/news/details/1307530?lang=ru).
+
+Sources: OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF/Copernicus
+ERA5 and CAMS, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+via OSMnx and Geofabrik. OSM features describe the extract date, not historical road changes.

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import local
@@ -38,7 +39,7 @@ def fetch(url, params, cache: Path):
                 if not r.ok:
                     raise ValueError(r.text[:300])
                 r.json()
-                tmp = cache.with_suffix(".tmp")
+                tmp = cache.with_suffix(f".{os.getpid()}.tmp")
                 tmp.write_bytes(r.content)
                 tmp.replace(cache)
                 break
@@ -104,7 +105,7 @@ def runs(start_at=None, workers=1):
         frame["model"] = "ecmwf_ifs"
         frame["weather_run_id"] = key
         frame["payload_hash"] = hashlib.sha256(cache.read_bytes()).hexdigest()
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
         frame.to_parquet(tmp, index=False)
         tmp.replace(path)
         if init.hour == 0:
