@@ -1,0 +1,8 @@
+source,input_rows,observed_rows
+AirNow,13325,13322
+calib,28277,26165
+network,1114567,1112839
+ERA5,69264,64296
+CAMS history,9144,9144
+OSM + elevation,2282,2282
+IFS,978480,812274

@@ -84,6 +84,8 @@ def asof_runs(runs, issues, valid, daily=False, extra_delay=0, cams=False):
     # если более новый не содержит нужного горизонта.
     cols = ["pm25_cams"] if cams else WEATHER[:-1]
     keys = ["point_id", "init_at", "available_at", "time_utc"]
+    if "weather_run_id" in runs:
+        keys.append("weather_run_id")
     clean = runs[runs.available_at.between(issues.min() - (12+extra_delay)*HOUR,
                                            issues.max() + pd.Timedelta(minutes=10))]
     clean = clean.dropna(subset=cols)
@@ -127,7 +129,7 @@ class Builder:
         cams = asof_runs(self.cams, issues, valid, daily, cams=True) if self.cams is not None else {}
         return valid, features, weather, cams
 
-    def rows(self, issues, h, daily=False):
+    def rows(self, issues, h, daily=False, metadata=False):
         valid, calendar_features, weather, cams = self.prepare(issues, h, daily)
         n = len(self.locations)
         idx = self.values.index.get_indexer(issues)
@@ -149,6 +151,12 @@ class Builder:
         elif self.cams is not None:
             columns["pm25_cams"] = np.nan
         X = pd.DataFrame(columns, dtype="float32")
+        if metadata:
+            run_id = np.full((len(idx), n), None, dtype=object)
+            for point, joined in weather.items():
+                run_id[:, self.locations.point_id.eq(point)] = joined.weather_run_id.to_numpy()[:, None]
+            X["weather_run_id"] = run_id.ravel()
+            X["point_id"] = np.tile(self.locations.point_id, len(idx))
         y = (self.daily if daily else self.values).reindex(valid).values.ravel()
         if daily:
             yesterday = self.daily.reindex(valid - pd.Timedelta(days=h+1)).values.ravel()

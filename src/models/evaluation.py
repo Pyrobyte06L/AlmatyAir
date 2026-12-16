@@ -5,8 +5,8 @@ import pandas as pd
 import shap
 
 from src import config as c
-from src.models.forecast import evaluate, make_builder, origins, cached, predict
-from src.models.inference import load
+from src.models.forecast import evaluate, make_builder, origins, cached
+from src.models.inference import infer, load
 from src.models.tracking import experiment, report, scores
 
 
@@ -32,9 +32,7 @@ def delay_check(bundle):
         for h in (0, 1, 2, 6, 24, 48):
             t = origins(b.values, h, "validation")
             x, y, _, _ = b.rows(t, h)
-            pred = predict(bundle["model"], x)
-            if "weather_age" in bundle["model"].feature_name():
-                pred = np.where(x.weather_age.notna(), pred, predict(bundle["fallback"], x))
+            pred, _, _ = infer(bundle, x)
             rows.append(dict(sensor_delay=sensor_delay, weather_extra_delay=weather_delay,
                              h=h, **scores(y, pred)))
         del b
@@ -43,21 +41,36 @@ def delay_check(bundle):
 
 def final():
     bundle = load("hourly")
+    days = {h: load(f"day{h}") for h in range(3, 8)}
     with experiment("M2", "frozen-test", selected=bundle["selected"]):
         global_shap(bundle)
         delay_check(bundle)
         builder = make_builder()
         n = len(builder.locations)
+        if builder.weather.available_at.max() < builder.values.index.max() - pd.Timedelta(hours=6):
+            raise ValueError("Weather archive ends before the test window")
+        by_station = []
+        by_hour = []
         for daily in (False, True):
             rows = []
             name = "daily" if daily else "hourly"
             for h in (range(3, 8) if daily else range(49)):
-                current = load(f"day{h}") if daily else bundle
+                current = days[h] if daily else bundle
                 models = {"E3": current["fallback"], current["selected"]: current["model"]}
                 times = origins(builder.values, h, "test", daily)
                 frame, y, naive, valid = builder.rows(times, h, daily)
                 frame["target"], frame["yesterday"], frame["time_utc"] = y, naive, valid.repeat(n)
                 results = evaluate(frame, h, models, current["climate"], n, daily, winter=True)
+                if not daily and h in (0, 1, 2, 6, 12, 24, 48):
+                    forecast, _, _ = infer(current, frame)
+                    actual = y.reshape(-1, n)
+                    forecast = forecast.reshape(-1, n)
+                    for j, station in enumerate(builder.locations.index):
+                        by_station.append(dict(h=h, location_id=station,
+                                               **scores(actual[:, j], forecast[:, j])))
+                    hour = valid.tz_convert(c.TZ_LOCAL).hour
+                    for k in range(24):
+                        by_hour.append(dict(h=h, hour=k, **scores(actual[hour == k], forecast[hour == k])))
                 for r in results:
                     r["selected"] = r["model"] == current["selected"]
                     if r["selected"]:
@@ -73,6 +86,8 @@ def final():
             plt.savefig(path)
             plt.close()
             mlflow.log_artifact(str(path))
+        report("m2_test_stations", by_station)
+        report("m2_test_hours", by_hour)
 
 
 if __name__ == "__main__":

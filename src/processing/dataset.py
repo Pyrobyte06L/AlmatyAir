@@ -28,7 +28,7 @@ def pairs():
     d = sensors("calib")[["location_id", "time_utc", "pm25"]].dropna()
     for station, (first, last) in c.KNOWN_FAULTS.items():
         bad = d.time_utc.between(pd.Timestamp(first, tz="UTC"),
-                                 pd.Timestamp(last, tz="UTC") + pd.Timedelta("1d"), inclusive="left")
+                                 pd.Timestamp(last, tz="UTC") + pd.Timedelta(days=1), inclusive="left")
         d = d[~(d.location_id.eq(station) & bad)]
     d = d.merge(read("observed/reference_hourly").dropna(), on="time_utc", validate="m:1")
     d["hour"] = d.time_utc.dt.tz_convert(c.TZ_LOCAL).dt.hour

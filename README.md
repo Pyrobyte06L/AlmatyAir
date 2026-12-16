@@ -22,6 +22,7 @@ python -m src.collectors.weather runs --workers 4
 python -m src.collectors.cams
 python -m src.collectors.osm
 python -m src.collectors.openaq observed
+python -m src.processing.audit
 python -m src.processing.eda
 python -m unittest discover -s tests
 ```

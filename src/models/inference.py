@@ -1,3 +1,5 @@
+import hashlib
+
 import joblib
 import lightgbm as lgb
 import numpy as np
@@ -46,27 +48,43 @@ def infer(bundle, x, explain=False):
     return pred, method, why
 
 
+def provenance(x, method, bundle):
+    grid = hashlib.sha256(repr(c.WEATHER_POINTS).encode()).hexdigest()[:12]
+    fallback = np.select([method == "missing", method == "E0",
+                          (method == "E3") & (bundle["selected"] != "E3")],
+                         ["no history", "model unavailable", "forecast inputs or model unavailable"],
+                         default="")
+    return dict(weather_run_id=x.weather_run_id.values, weather_age=x.weather_age.values,
+                point_id=x.point_id.values, weather_grid_id=grid, fallback_reason=fallback)
+
+
 def batch(issue, observations, geography, weather, cams=None):
     # Вход: только доступные к срезу факты; индекс наблюдений — начало часа UTC.
     issue = pd.Timestamp(issue).tz_convert("UTC")
     if issue != issue.floor("h"):
         raise ValueError("Issue must be an hour boundary")
-    times = pd.date_range(issue - 168*HOUR, issue, freq="h")
+    start = issue - 168*HOUR
+    if not observations.empty:
+        start = min(start, observations.index.min())
+    times = pd.date_range(start, issue, freq="h")
     values = observations[observations.index < issue].reindex(times)
     builder = Builder(values, geography, weather, cams)
     hourly = load("hourly")
     stations, daily = [], []
     for h in range(49):
-        x, _, _, valid = builder.rows(times[-1:], h)
+        x, _, _, valid = builder.rows(times[-1:], h, metadata=True)
         pred, method, why = infer(hourly, x, explain=True)
         stations.append(pd.DataFrame(dict(location_id=values.columns, issue=issue, h=h,
-                                          time_utc=valid[0], pm25=pred, method=method, reasons=why)))
+                                          time_utc=valid[0], pm25=pred, method=method, reasons=why,
+                                          **provenance(x, method, hourly))))
     for day in range(3, 8):
-        x, _, _, valid = builder.rows(times[-1:], day, True)
-        pred, method, _ = infer(load(f"day{day}"), x)
+        x, _, _, valid = builder.rows(times[-1:], day, True, metadata=True)
+        bundle = load(f"day{day}")
+        pred, method, _ = infer(bundle, x)
         daily.append(pd.DataFrame(dict(location_id=values.columns, issue=issue, day=day,
                                        time_utc=valid[0], pm25=pred, method=method,
-                                       category=np.where(np.isfinite(pred), categories(pred), np.nan))))
+                                       category=np.where(np.isfinite(pred), categories(pred), np.nan),
+                                       **provenance(x, method, bundle))))
     station_output = pd.concat(stations, ignore_index=True)
     series = station_output.pivot(index="time_utc", columns="location_id", values="pm25")
     mapping = load("mapping")
