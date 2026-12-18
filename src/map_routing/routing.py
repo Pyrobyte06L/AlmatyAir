@@ -35,6 +35,54 @@ class Traversal:
         return self.end - self.start
 
 
+@dataclass
+class Tree:
+    distances: dict
+    parents: dict
+    outgoing: bool
+
+    def path(self, node):
+        result = []
+        while node is not None:
+            node, part = self.parents[node]
+            if part and part.length > 1e-7:
+                result.append(part)
+        if self.outgoing:
+            result.reverse()
+        return tuple(result)
+
+
+def distance_tree(router, start, limit, outgoing, *, allowed, avoided=None):
+    # Отдельные деревья учитывают доступные направления движения у старта.
+    graph = router.graph
+    adjacent = graph.succ if outgoing else graph.pred
+    distances, costs, parents, queue = {}, {}, {}, []
+    serial = count()
+
+    def relax(node, distance, price, previous, part):
+        if distance <= limit and price < costs.get(node, float("inf")) and allowed(node):
+            distances[node] = distance
+            costs[node] = price
+            parents[node] = previous, part
+            heappush(queue, (price, next(serial), node))
+
+    for node, part in router.terminals(start, start=outgoing):
+        length = part.length if part else 0
+        relax(node, length, length, None, part)
+    while queue:
+        price, _, node = heappop(queue)
+        if price != costs[node]:
+            continue
+        for other, parallels in adjacent[node].items():
+            u, v = (node, other) if outgoing else (other, node)
+            key = min(parallels, key=lambda key: parallels[key]["route_length"])
+            length = parallels[key]["route_length"]
+            penalty = 1.65 if avoided and frozenset((u, v)) in avoided else 1
+            relax(other, distances[node] + length, price + penalty * length,
+                  node, Traversal((u, v, key), 0, length))
+    return Tree(distances, parents, outgoing)
+
+
 class Router:
     def __init__(self, graph):
         self.graph = graph

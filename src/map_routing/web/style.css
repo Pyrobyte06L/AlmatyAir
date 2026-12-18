@@ -88,3 +88,8 @@ button:disabled { opacity: .5; cursor: default; }
 .route-fields[hidden], .point[hidden] { display: none; }
 #loop-fields { margin-top: 12px; }
 #map-status { position: absolute; z-index: 600; bottom: 28px; left: 12px; padding: 8px 11px; border-radius: 7px; background: #fff; color: #67434a; font-size: 13px; }
+
+#distance-fields, #distance-value { margin-top: 12px; }
+#distance-hint { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.comparison.reference { border-left-color: #737d88; background: #f2f4f5; }
+#distance-fields[hidden], #distance-value[hidden] { display: none; }

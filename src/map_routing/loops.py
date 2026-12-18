@@ -1,70 +1,16 @@
 """Подбор замкнутого маршрута заданной суммарной длины."""
 
 from collections import defaultdict
-from dataclasses import dataclass
 from functools import lru_cache
-from heapq import heappop, heappush, nsmallest
+from heapq import nsmallest
 from itertools import count
 from math import atan2, hypot, pi
 
-from src.map_routing.routing import RouteError, Traversal
+from src.map_routing.routing import RouteError, Traversal, distance_tree
 
 TOLERANCE = 0.10
 MAX_REUSED_SHARE = 0.25
 SECTORS = 12
-
-
-@dataclass
-class Tree:
-    distances: dict
-    parents: dict
-    outgoing: bool
-
-    def path(self, node):
-        result = []
-        while node is not None:
-            node, part = self.parents[node]
-            if part and part.length > 1e-7:
-                result.append(part)
-        if self.outgoing:
-            result.reverse()
-        return tuple(result)
-
-
-def distance_tree(router, start, limit, outgoing, avoided=None):
-    # Отдельные деревья учитывают доступные направления движения у старта.
-    graph = router.graph
-    adjacent = graph.succ if outgoing else graph.pred
-    distances, costs, parents, queue = {}, {}, {}, []
-    serial = count()
-
-    @lru_cache(maxsize=None)
-    def can_return(node):
-        attrs = graph.nodes[node]
-        return 2 * hypot(attrs["x"] - start.point.x, attrs["y"] - start.point.y) <= limit
-
-    def relax(node, distance, price, previous, part):
-        if distance <= limit and price < costs.get(node, float("inf")) and can_return(node):
-            distances[node] = distance
-            costs[node] = price
-            parents[node] = previous, part
-            heappush(queue, (price, next(serial), node))
-
-    for node, part in router.terminals(start, start=outgoing):
-        length = part.length if part else 0
-        relax(node, length, length, None, part)
-    while queue:
-        price, _, node = heappop(queue)
-        if price != costs[node]:
-            continue
-        for other, parallels in adjacent[node].items():
-            u, v = (node, other) if outgoing else (other, node)
-            key = min(parallels, key=lambda key: parallels[key]["route_length"])
-            length = parallels[key]["route_length"]
-            penalty = 1.65 if avoided and frozenset((u, v)) in avoided else 1
-            relax(other, distances[node] + length, price + penalty * length,
-                  node, Traversal((u, v, key), 0, length))
-    return Tree(distances, parents, outgoing)
 
 
 @lru_cache(maxsize=30_000)
@@ -130,14 +76,19 @@ def nearby_loops(router, start, distance, max_laps, out, home, seen):
 
 def candidates(router, start, distance, max_laps):
     limit = distance * (1 + TOLERANCE)
-    out = distance_tree(router, start, limit, outgoing=True)
-    home = distance_tree(router, start, limit, outgoing=False)
+    @lru_cache(maxsize=None)
+    def can_return(node):
+        attrs = router.graph.nodes[node]
+        return 2 * hypot(attrs["x"] - start.point.x, attrs["y"] - start.point.y) <= limit
+
+    out = distance_tree(router, start, limit, outgoing=True, allowed=can_return)
+    home = distance_tree(router, start, limit, outgoing=False, allowed=can_return)
     seen = set()
     yield from nearby_loops(router, start, distance, max_laps, out, home, seen)
     # Возврат с небольшим штрафом за улицы дерева отправления даёт кольца
     # с меньшей долей повторов, сохраняя исходные направления улиц.
     used_streets = {frozenset(part.edge[:2]) for _, part in out.parents.values() if part is not None}
-    different_home = distance_tree(router, start, limit, outgoing=False, avoided=used_streets)
+    different_home = distance_tree(router, start, limit, outgoing=False, allowed=can_return, avoided=used_streets)
     yield from nearby_loops(router, start, distance, max_laps, out, different_home, seen)
 
 

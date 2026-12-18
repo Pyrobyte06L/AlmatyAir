@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from src import config
 from src.map_routing.basemap import BASEMAP, Basemap
+from src.map_routing.distance import DistanceLimit
 from src.map_routing.exposure import Exposure
 from src.map_routing.loops import plan_loop
 from src.map_routing.release import DIRECTORY, RELEASE, TO_METRES, TO_WGS84, utc_hour
@@ -42,8 +43,14 @@ class RouteInput(BaseModel):
     speed_kmh: float | None = Field(default=None, ge=1, le=50)
 
 
+class DistanceInput(BaseModel):
+    mode: Literal["max", "around"]
+    km: float = Field(gt=0, le=50)
+
+
 class ComparisonInput(RouteInput):
     departure_utc: AwareDatetime
+    distance: DistanceInput | None = None
 
 
 class LoopInput(BaseModel):
@@ -209,7 +216,8 @@ def compare(request: ComparisonInput):
         raise HTTPException(422, "Choose a departure hour from the active map release.")
     speed = request.speed_kmh if request.speed_kmh is not None else SPEED_KMH[request.profile]
     try:
-        result = source.compare(request.start.coordinates, request.end.coordinates, departure, speed)
+        distance = DistanceLimit(request.distance.mode, request.distance.km * 1000) if request.distance else None
+        result = source.compare(request.start.coordinates, request.end.coordinates, departure, speed, distance)
     except RouteError as exc:
         raise HTTPException(422, str(exc)) from exc
     result["run_id"] = release().run_id.iloc[0]

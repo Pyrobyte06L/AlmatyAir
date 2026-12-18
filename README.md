@@ -110,6 +110,14 @@ tests alternative paths within a 25% detour and only shows a lower-exposure
 route if the estimated reduction is at least 1% with reliable coverage along
 both routes.
 
+For A → B, select **At most** for a strict upper limit or **Around (±10%)** for
+a distance interval. The server returns the lowest estimated PM2.5 exposure
+among eligible candidates with reliable data. The 25% automatic detour rule
+only applies when the distance mode is **Automatic**. If the shortest path
+exceeds the upper bound, the app shows the minimum distance. If a longer
+route is needed and the search finds no candidate in the interval, the app
+reports that separately. It never selects a route outside the requested range.
+
 Select **Loop** to use just the start point and a total distance from 0.3 to
 50 km. Set the maximum lap count to 1, 2 or 3. The planner tests routes within
 ±10% of the target and chooses the lowest estimated PM2.5 exposure among
@@ -155,3 +163,10 @@ timezone-aware `departure_utc` and returns the shortest reference, an optional
 lower-exposure route, coverage, time spent per hour and the estimated reduction. `POST /route/loop` takes
 `start`, `distance_km`, `max_laps`, the profile and the departure time. It
 returns a closed GeoJSON line, per-lap and total distance, exposure and coverage.
+
+For a constrained comparison, pass `"distance": {"mode": "max", "km": 10}`
+or `"distance": {"mode": "around", "km": 10}` in `POST /route/compare`.
+The backend returns `selected`, the applied bounds and the shortest reference.
+The frontend sends inputs and renders the returned GeoJSON. In the final
+service the updater will publish one hourly forecast snapshot for the city.
+The same routing backend will evaluate each request against that snapshot.

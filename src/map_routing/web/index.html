@@ -42,6 +42,19 @@
         </div>
         <button class="point" type="button" id="choose-a" aria-pressed="true"><b>A</b><span id="point-a">Choose start on map</span></button>
         <button class="point" type="button" id="choose-b" aria-pressed="false"><b>B</b><span id="point-b">Choose destination on map</span></button>
+        <div id="distance-fields">
+          <label for="distance-mode">Distance rule</label>
+          <select id="distance-mode">
+            <option value="auto">Automatic</option>
+            <option value="max">At most</option>
+            <option value="around">Around (±10%)</option>
+          </select>
+          <div id="distance-value" hidden>
+            <label for="route-distance">Distance <span>km</span></label>
+            <input type="number" id="route-distance" required min="0.1" max="50" step="0.1" value="5">
+            <p id="distance-hint"></p>
+          </div>
+        </div>
         <div class="route-fields" id="loop-fields" hidden>
           <div><label for="distance-target">Total distance <span>km</span></label>
             <input type="number" id="distance-target" required min="0.3" max="50" step="0.1" value="5"></div>

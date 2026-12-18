@@ -48,7 +48,9 @@ function updateDeparture() {
   const time = departure();
   get("departure").textContent = Number.isNaN(+time) ? "" : `Departs ${hours.format(time)} · Almaty time`;
   const enoughPoints = points.a && (mode === "loop" || points.b);
-  const distanceValid = mode !== "loop" || get("distance-target").checkValidity();
+  const distanceValid = mode === "loop"
+    ? get("distance-target").checkValidity()
+    : get("distance-mode").value === "auto" || get("route-distance").checkValidity();
   get("build").disabled = !profiles.includes(profile) || !enoughPoints || !distanceValid ||
     !get("speed").checkValidity() || !get("minute").checkValidity() || Number.isNaN(+time);
 }
@@ -209,6 +211,7 @@ for (const button of document.querySelectorAll("[data-mode]")) {
     }
     get("choose-b").hidden = loop;
     get("loop-fields").hidden = !loop;
+    get("distance-fields").hidden = loop;
     get("build").textContent = loop ? "Find loop" : "Compare routes";
     if (points.b && pins.b) {
       if (loop) pins.b.remove();
@@ -253,6 +256,19 @@ for (const button of document.querySelectorAll("[data-profile]")) {
     selectionChanged();
   });
 }
+function distanceFieldsChanged() {
+  const rule = get("distance-mode").value;
+  const input = get("route-distance");
+  get("distance-value").hidden = rule === "auto";
+  const km = Number(input.value);
+  get("distance-hint").textContent = !input.checkValidity() ? "" : rule === "around"
+    ? `Allowed range: ${formatKm(km * 900)}–${formatKm(km * 1100)} km`
+    : `Maximum: ${formatKm(km * 1000)} km`;
+  selectionChanged();
+}
+get("distance-mode").addEventListener("change", distanceFieldsChanged);
+get("route-distance").addEventListener("input", distanceFieldsChanged);
+
 for (const field of ["speed", "minute", "distance-target", "max-laps"]) {
   get(field).addEventListener("input", selectionChanged);
 }
@@ -330,15 +346,60 @@ function displayComparison(result) {
   }
 }
 
+function formatKm(metres) {
+  return Number((metres / 1000).toFixed(3)).toString();
+}
+
+function displayLimited(result) {
+  const {distance, selected, shortest, shortest_in_range, selected_is_shortest} = result;
+  const range = distance.mode === "around"
+    ? `${formatKm(distance.lower_m)}–${formatKm(distance.upper_m)} km`
+    : `up to ${formatKm(distance.upper_m)} km`;
+  const shortestLength = formatKm(Math.ceil(result.minimum_distance_m - 1e-6));
+  routes = L.featureGroup().addTo(map);
+  if (!selected_is_shortest) {
+    routes.addLayer(L.geoJSON(shortest, {
+      pane: "route", interactive: false,
+      style: {color: shortest_in_range ? "#384788" : "#737d88", weight: 5, opacity: 0.9, dashArray: "8 8"},
+    }));
+  }
+  if (selected) {
+    routes.addLayer(L.geoJSON(selected, {
+      pane: "route", interactive: false, style: {color: "#087b5b", weight: 5.5, opacity: 0.95},
+    }));
+    const title = result.status === "optimized"
+      ? (selected_is_shortest ? "Shortest route · Lowest estimated exposure" : "Lowest estimated exposure")
+      : "Route within distance";
+    routeCard("cleaner", title, selected.properties);
+  }
+  if (!selected_is_shortest) {
+    routeCard(shortest_in_range ? "shortest" : "reference",
+      shortest_in_range ? "Shortest route" : "Shortest route · Outside requested range",
+      shortest.properties);
+  }
+  if (result.status === "distance_unreachable") {
+    status(`Distance is unreachable. The shortest route is ${shortestLength} km, above the ${formatKm(distance.upper_m)} km limit.`, true);
+  } else if (result.status === "distance_not_found") {
+    status(`No route found within ${range}. The shortest route is ${shortestLength} km.`, true);
+  } else if (result.status === "insufficient_coverage") {
+    status(`Route found within ${range}. Reliable PM₂.₅ coverage is incomplete.`);
+  } else if (result.reduction_pct !== null) {
+    status(`${result.reduction_pct.toFixed(1)}% lower estimated exposure than the shortest route.`);
+  } else {
+    status(`Lowest estimated exposure among the routes found within ${range}.`);
+  }
+}
+
 get("build").addEventListener("click", async () => {
   clearRoutes();
   const request = routeRequest;
   get("build").disabled = true;
   const loop = mode === "loop";
   status(loop ? "Finding a loop…" : "Comparing routes…");
+  const rule = get("distance-mode").value;
   const options = loop
     ? {distance_km: Number(get("distance-target").value), max_laps: Number(get("max-laps").value)}
-    : {end: points.b};
+    : {end: points.b, ...(rule !== "auto" && {distance: {mode: rule, km: Number(get("route-distance").value)}})};
   try {
     const result = await api(loop ? "/route/loop" : "/route/compare", {
       method: "POST",
@@ -350,6 +411,7 @@ get("build").addEventListener("click", async () => {
     });
     if (request !== routeRequest) return;
     if (loop) displayLoop(result);
+    else if (result.distance) displayLimited(result);
     else displayComparison(result);
     get("result").hidden = false;
     if (window.matchMedia("(min-width: 731px)").matches) {

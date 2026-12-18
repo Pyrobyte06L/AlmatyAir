@@ -2,12 +2,13 @@
 
 from collections import Counter
 from functools import lru_cache
+from itertools import chain
 from math import ceil, floor, hypot
 
-import networkx as nx
 import numpy as np
 import pandas as pd
 
+from src.map_routing.distance import EPSILON_M, corridor, join_trees, simple_path
 from src.map_routing.release import HOUR, TO_METRES
 from src.map_routing.routing import RouteError
 
@@ -123,44 +124,13 @@ class Exposure:
             length += piece
         return weighted / length if length else None
 
-    def compare(self, a, b, departure, speed_kmh):
-        start, finish = self.router.endpoints(a, b)
-        shortest = self.router.find(start, finish)
-        reference = self.score(shortest, departure, speed_kmh)
-        length = sum(part.length for part in shortest)
-        max_length = length * (1 + MAX_DETOUR)
-        reference_feature = self.router.feature(shortest, start, finish, speed_kmh)
-        reference_feature["properties"].update(reference)
-        result = {
-            "shortest": reference_feature,
-            "cleaner": None,
-            "reduction_pct": None,
-            "max_detour_pct": int(MAX_DETOUR * 100),
-            "status": "insufficient_coverage",
-            "departure_utc": departure.isoformat(),
-        }
-        if reference["reliable_pct"] < 99.999:
-            return result
-
-        graph = self.router.graph
-
-        @lru_cache(maxsize=None)
-        def in_range(node):
-            xy = graph.nodes[node]
-            x, y = xy["x"], xy["y"]
-            lower_bound = hypot(x - start.point.x, y - start.point.y)
-            lower_bound += hypot(x - finish.point.x, y - finish.point.y)
-            return lower_bound <= max_length
-
-        corridor = nx.subgraph_view(graph, filter_node=in_range)
-        # Эти веса нужны для получения вариантов, каждый оцениваем заново по времени.
+    def weighted_candidates(self, start, finish, shortest, region, departure, speed_kmh, distance_hint):
+        # Приближённые веса служат для поиска вариантов. Итоговая оценка учитывает часы.
         departure_hour = departure.floor("h")
-        middle_hour = (departure + pd.Timedelta(seconds=length * 1.8 / speed_kmh)).floor("h")
+        middle_hour = (departure + pd.Timedelta(seconds=distance_hint * 1.8 / speed_kmh)).floor("h")
         hours = [h for h in dict.fromkeys([departure_hour, middle_hour]) if self.hours.get(h)]
-        best = reference["exposure"]
-        tested = {shortest}
         used = Counter(part.edge for part in shortest)
-        result["status"] = "no_improvement"
+        seen = {shortest}
         for hour in hours:
             forecast = self.hours[hour]
             scale = max(1.0, sum(item[0] for item in forecast.values()) / len(forecast))
@@ -174,23 +144,103 @@ class Exposure:
                     return self.router.lines[edge].length * (1 + penalty + overlap_weight * used[edge])
 
                 try:
-                    candidate = self.router.find(start, finish, cost, corridor)
+                    candidate = self.router.find(start, finish, cost, region)
                 except RouteError:
                     continue
-                if candidate in tested:
-                    continue
-                tested.add(candidate)
-                used.update(part.edge for part in candidate)
-                if sum(part.length for part in candidate) > max_length:
-                    continue
-                score = self.score(candidate, departure, speed_kmh)
-                if score["reliable_pct"] < 99.999 or score["exposure"] >= best:
-                    continue
-                if score["exposure"] > reference["exposure"] * (1 - MIN_IMPROVEMENT):
-                    continue
-                best = score["exposure"]
-                feature = self.router.feature(candidate, start, finish, speed_kmh)
-                feature["properties"].update(score)
-                result.update(cleaner=feature, status="improved",
-                              reduction_pct=100 * (reference["exposure"] - best) / reference["exposure"])
+                if candidate not in seen:
+                    seen.add(candidate)
+                    used.update(part.edge for part in candidate)
+                    yield candidate
+
+    def compare(self, a, b, departure, speed_kmh, distance_limit=None):
+        start, finish = self.router.endpoints(a, b)
+        shortest = self.router.find(start, finish)
+        reference = self.score(shortest, departure, speed_kmh)
+        length = sum(part.length for part in shortest)
+        reference_feature = self.router.feature(shortest, start, finish, speed_kmh)
+        reference_feature["properties"].update(reference)
+        result = {
+            "shortest": reference_feature,
+            "cleaner": None,
+            "reduction_pct": None,
+            "max_detour_pct": int(MAX_DETOUR * 100),
+            "status": "insufficient_coverage",
+            "departure_utc": departure.isoformat(),
+        }
+        if distance_limit is not None:
+            return self.with_distance_limit(start, finish, shortest, length, reference, result,
+                                            departure, speed_kmh, distance_limit)
+        if reference["reliable_pct"] < 99.999:
+            return result
+
+        max_length = length * (1 + MAX_DETOUR)
+        region = corridor(self.router, start, finish, max_length)
+        best = reference["exposure"]
+        result["status"] = "no_improvement"
+        for candidate in self.weighted_candidates(start, finish, shortest, region,
+                                                  departure, speed_kmh, length):
+            if sum(part.length for part in candidate) > max_length:
+                continue
+            score = self.score(candidate, departure, speed_kmh)
+            if score["reliable_pct"] < 99.999 or score["exposure"] >= best:
+                continue
+            if score["exposure"] > reference["exposure"] * (1 - MIN_IMPROVEMENT):
+                continue
+            best = score["exposure"]
+            feature = self.router.feature(candidate, start, finish, speed_kmh)
+            feature["properties"].update(score)
+            result.update(cleaner=feature, status="improved",
+                          reduction_pct=100 * (reference["exposure"] - best) / reference["exposure"])
+        return result
+
+    def with_distance_limit(self, start, finish, shortest, minimum, reference, result,
+                            departure, speed_kmh, limit):
+        shortest_in_range = limit.includes(minimum)
+        result.update(
+            distance={
+                "mode": limit.mode, "target_m": limit.target_m,
+                "lower_m": limit.lower_m, "upper_m": limit.upper_m,
+            },
+            minimum_distance_m=minimum,
+            shortest_in_range=shortest_in_range,
+            selected=None,
+            selected_is_shortest=False,
+            max_detour_pct=None,
+        )
+        if minimum > limit.upper_m + EPSILON_M:
+            result["status"] = "distance_unreachable"
+            return result
+
+        region = corridor(self.router, start, finish, limit.upper_m)
+        weighted = self.weighted_candidates(start, finish, shortest, region, departure, speed_kmh,
+                                             limit.target_m)
+        candidates = chain([shortest], weighted, join_trees(self.router, start, finish, limit, region))
+        seen = set()
+        best = None
+        for candidate in candidates:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            length = sum(part.length for part in candidate)
+            if not limit.includes(length) or (candidate != shortest and not simple_path(candidate)):
+                continue
+            score = reference if candidate == shortest else self.score(candidate, departure, speed_kmh)
+            reliable = score["reliable_pct"] >= 99.999 and score["exposure"] is not None
+            # При неполных данных выбираем вариант с лучшим покрытием без заявления о выигрыше.
+            rank = (0, score["exposure"], length) if reliable else (
+                1, -score["reliable_pct"], -score["coverage_pct"], length
+            )
+            if best is None or rank < best[0]:
+                best = rank, candidate, score
+        if best is None:
+            result["status"] = "distance_not_found"
+            return result
+        rank, candidate, score = best
+        selected = self.router.feature(candidate, start, finish, speed_kmh)
+        selected["properties"].update(score)
+        result.update(selected=selected, selected_is_shortest=candidate == shortest,
+                      status="optimized" if rank[0] == 0 else "insufficient_coverage")
+        if (shortest_in_range and rank[0] == 0 and reference["reliable_pct"] >= 99.999
+                and reference["exposure"] and score["exposure"] <= reference["exposure"] * (1 - MIN_IMPROVEMENT)):
+            result["reduction_pct"] = 100 * (reference["exposure"] - score["exposure"]) / reference["exposure"]
         return result
