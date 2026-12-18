@@ -210,6 +210,22 @@ freshness check. The job writes its inputs and result to the systemd journal.
 Only one updater can run at a time. On systems without systemd, run or schedule
 `python -m src.map_routing.update` directly.
 
+### Historical forecast evaluation
+
+Open [Forecast evaluation](http://127.0.0.1:8088/evaluation.html) from the local
+map. Select a target hour in Almaty time, a forecast horizon from 1 to 48 hours
+and an area. The page generates two PNG maps for the same hour and uses a
+shared PM2.5 scale and coverage mask. The default example is 15 December 2026
+at 10:00 with a horizon of 22 hours and a close view of Zhandosov Street.
+
+The replay runs the existing team model and IDW in memory. Sensor hours must
+end by the forecast issue. The historical replay assumes the ECMWF cycle
+becomes available six hours after initialization and uses the existing
+issue-plus-ten-minute cutoff. Historical OpenAQ release times are unknown.
+The page displays the actual model used, including E3 when eligible weather
+is unavailable. Replays use a separate weather cache and never publish a live
+map release.
+
 For a local demo without the team bundle, train and publish the separate E3
 reserve model on the local network archive. Its weights are kept apart from
 the team weights. It uses the E3 features and model parameters from `models`.

@@ -11,7 +11,7 @@ from typing import Literal
 import geopandas as gpd
 import osmnx as ox
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -294,6 +294,33 @@ def route(request: RouteInput):
         raise HTTPException(422, str(exc)) from exc
     feature["properties"]["profile"] = request.profile
     return feature
+
+
+@app.get("/evaluation/range")
+def evaluation_range():
+    from src.map_routing.evaluation import report_range
+
+    try:
+        return report_range()
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/evaluation/images")
+def evaluation_images(target: AwareDatetime, horizon: int = Query(ge=1, le=48),
+                      view: Literal["city", "zhandosov"] = "city"):
+    from src.map_routing.evaluation import compare_hour, render_maps
+
+    try:
+        hour = utc_hour(target)
+        if hour + HOUR > pd.Timestamp.now(tz="UTC"):
+            raise ValueError("Choose a completed historical hour.")
+        data, issue, latest, methods, weather = compare_hour(hour, horizon)
+        images, metrics = render_maps(data, view)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"issue": issue.isoformat(), "target": hour.isoformat(), "latest": latest.isoformat(),
+            "methods": methods, "weather": weather, "images": images, "metrics": metrics}
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="web")

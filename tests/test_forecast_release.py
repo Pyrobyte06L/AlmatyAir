@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from src.collectors.osm import STATIC
 from src.features.forecast import WEATHER
 from src.map_routing import api, team_artifacts, update
+from src.map_routing.forecast import ISSUE_DELAY, observations
 from src.map_routing.release import HOUR, save_release
 from src.models.inference import hourly_grid
 
@@ -26,6 +27,26 @@ class TestModel:
 
 
 class ForecastReleaseTests(unittest.TestCase):
+    def test_replay_excludes_target_values_and_late_sensor_revisions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "history.parquet"
+            recent = Path(folder) / "recent.parquet"
+            history = pd.DataFrame({
+                "location_id": [1, 2, 3] * 3,
+                "time_utc": [T - HOUR] * 3 + [T] * 3 + [T + HOUR] * 3,
+                "pm25": [20.] * 3 + [500.] * 3 + [900.] * 3,
+                "period": "network",
+            })
+            history.to_parquet(archive)
+            pd.DataFrame({
+                "location_id": [1, 2], "time_utc": [T - HOUR, T - HOUR], "pm25": [30., 700.],
+                "available_at": [T + pd.Timedelta(minutes=5), T + pd.Timedelta(minutes=11)],
+            }).to_parquet(recent)
+            values, latest = observations(archive, T, T + ISSUE_DELAY, [1, 2, 3], recent_path=recent)
+            self.assertEqual(latest, T - HOUR)
+            self.assertEqual(values.loc[T - HOUR].tolist(), [30., 20., 20.])
+            self.assertTrue((values.index < T).all())
+
     def test_weather_uses_latest_complete_run_known_at_the_cutoff(self):
         issue = pd.Timestamp("2026-12-18T06:00Z")
         deadline = issue + pd.Timedelta(minutes=10)
