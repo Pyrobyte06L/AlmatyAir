@@ -32,35 +32,37 @@ def utc_hour(value):
     return time
 
 
-def observed_grid(observations, locations, hour=None):
+def observed_grid(observations, locations, hour=None, hours=1):
+    if not 1 <= hours <= 49:
+        raise ValueError("Expected 1–49 observation hours.")
     fields = pd.read_parquet(observations, filters=[("period", "=", "network")])
     fields = fields[["time_utc", "location_id", "pm25"]].dropna()
     if fields.empty:
         raise ValueError("The input has no hourly network observations.")
     fields["time_utc"] = pd.to_datetime(fields.time_utc, utc=True)
-    # Выбираем последний час с достаточным числом измерений для демо.
     counts = fields.groupby("time_utc").size()
     if hour is None:
         recent = counts[counts.index > counts.index.max() - 24 * HOUR]
-        hour = recent[recent.ge(recent.max() * 0.8)].index.max()
-    hour = utc_hour(hour)
-    sources = (
-        fields[fields.time_utc.eq(hour)]
-        .merge(pd.read_parquet(locations)[["location_id", "lat", "lon"]], on="location_id", validate="1:1")
-        .dropna()
-        .sort_values("location_id")
-    )
-    if sources.empty:
-        raise ValueError("No stations reported at the selected hour.")
+        last = recent[recent.ge(recent.max() * 0.8)].index.max()
+        hour = last - (hours - 1) * HOUR
+    times = pd.date_range(utc_hour(hour), periods=hours, freq="h")
+    window = fields[fields.time_utc.isin(times)]
+    sites = pd.read_parquet(locations)[["location_id", "lat", "lon"]]
+    sites = sites[sites.location_id.isin(window.location_id)].dropna().sort_values("location_id")
+    if sites.empty:
+        raise ValueError("No stations reported in the selected hours.")
+    values = window.pivot(index="time_utc", columns="location_id", values="pm25")
+    values = values.reindex(index=times, columns=sites.location_id)
     south, west, north, east = config.ALMATY_BBOX
     extent = gpd.GeoSeries([box(west, south, east, north)], crs=4326).to_crs(CRS).iloc[0]
     cells = grid(extent)
-    layers = interpolate(sources.pm25.to_numpy()[None, :], distances(cells, sources))
-    cells["time_utc"] = hour
-    cells["support"] = layers["support"][0]
-    cells["reliable"] = layers["reliable"][0]
-    cells["pm25"] = layers["idw"][0]
-    return cells, hour + HOUR
+    layers = interpolate(values.to_numpy(), distances(cells, sites))
+    frames = [
+        cells.assign(time_utc=t, support=layers["support"][i], reliable=layers["reliable"][i],
+                     pm25=layers["idw"][i])
+        for i, t in enumerate(times)
+    ]
+    return pd.concat(frames, ignore_index=True), times[-1] + HOUR
 
 
 def forecast_grid(grid_path, geography_path):
@@ -112,7 +114,8 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="mode", required=True)
     observed = commands.add_parser("observed")
-    observed.add_argument("--hour", help="UTC hour, for example 2026-12-15T06:00Z")
+    observed.add_argument("--hour", help="First UTC hour, for example 2026-12-15T01:00Z")
+    observed.add_argument("--hours", type=int, default=1, help="Number of consecutive observation hours.")
     observed.add_argument("--observations", type=Path, default=config.PROCESSED_DIR / "sensor_hourly.parquet")
     observed.add_argument("--locations", type=Path, default=config.PROCESSED_DIR / "locations.parquet")
     forecast = commands.add_parser("forecast")
@@ -121,7 +124,7 @@ def main():
     forecast.add_argument("--issue", required=True, help="Model issue time in UTC")
     args = parser.parse_args()
     if args.mode == "observed":
-        frame, issue = observed_grid(args.observations, args.locations, args.hour)
+        frame, issue = observed_grid(args.observations, args.locations, args.hour, args.hours)
     else:
         frame, issue = forecast_grid(args.grid, args.geography), args.issue
     save_release(frame, issue, args.mode)

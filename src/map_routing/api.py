@@ -1,20 +1,26 @@
 """Локальное демо карты и базовой маршрутизации."""
 
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import osmnx as ox
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
+from shapely import box
 
+from src import config
+from src.map_routing.exposure import Exposure
 from src.map_routing.release import DIRECTORY, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
 from src.map_routing.streets import PROFILES
 
 app = FastAPI(title="AlmatyAir Map")
+ROUTER_LOAD = Lock()
 
 
 class PointInput(BaseModel):
@@ -33,6 +39,10 @@ class RouteInput(BaseModel):
     speed_kmh: float | None = Field(default=None, ge=1, le=50)
 
 
+class ComparisonInput(RouteInput):
+    departure_utc: AwareDatetime
+
+
 @lru_cache(maxsize=1)
 def release():
     try:
@@ -41,8 +51,14 @@ def release():
         raise HTTPException(503, "Map release unavailable. Prepare a release first.") from exc
 
 
-@lru_cache(maxsize=2)
 def router(mode):
+    # Два запроса при первой отрисовке не должны одновременно читать большой граф.
+    with ROUTER_LOAD:
+        return load_router(mode)
+
+
+@lru_cache(maxsize=2)
+def load_router(mode):
     path = DIRECTORY / f"{mode}.graphml"
     if not path.exists():
         raise HTTPException(503, f"Street network unavailable for {mode}.")
@@ -53,8 +69,10 @@ def router(mode):
 def health():
     data = release()
     first = data.iloc[0]
+    south, west, north, east = config.ALMATY_BBOX
     return {
         "status": "ok",
+        "map_bounds": [[south, west], [north, east]],
         "run_id": first.run_id,
         "grid_id": first.grid_id,
         "kind": first.kind,
@@ -106,34 +124,106 @@ def map_at(hour):
     }
 
 
+def street_class(tags):
+    tags = {tags} if isinstance(tags, str) else set(tags)
+    if tags & {"motorway", "trunk", "primary", "secondary", "primary_link", "secondary_link"}:
+        return 0
+    if tags & {"tertiary", "tertiary_link", "residential", "unclassified", "living_street"}:
+        return 1
+    return 2
+
+
 @app.get("/streets")
-@lru_cache(maxsize=1)
-def streets():
-    # Геометрия из кэша графа служит локальной подложкой при показе без интернета.
-    graph = router("walk")
-    paths = [[], []]
+def streets(detail: Literal["overview", "streets", "paths"] = "overview", bbox: str | None = None):
+    try:
+        area = tuple(map(float, bbox.split(","))) if bbox else None
+        if area is not None:
+            west, south, east, north = area
+            if not all(map(isfinite, area)) or not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+                raise ValueError
+    except ValueError as exc:
+        raise HTTPException(422, "Use a bounding box in west,south,east,north order.") from exc
+    return streets_at(detail, area)
+
+
+@lru_cache(maxsize=8)
+def streets_at(detail, area):
+    streets = router("walk")
+    level = {"overview": 0, "streets": 1, "paths": 2}[detail]
+    paths = [[], [], []]
+    names = {}
     seen = set()
-    for (u, v, key), line in graph.lines.items():
+    if area:
+        west, south, east, north = area
+        corners = [TO_METRES.transform(x, y) for x in (west, east) for y in (south, north)]
+        x, y = zip(*corners)
+        indices = streets.index.query(box(min(x), min(y), max(x), max(y)), predicate="intersects")
+        edges = (streets.keys[index] for index in indices)
+    else:
+        edges = iter(streets.lines)
+    for edge in edges:
+        u, v, key = edge
+        line = streets.lines[edge]
+        attributes = streets.graph[u][v][key]
+        group = street_class(attributes.get("highway", []))
+        if group > level:
+            continue
         fingerprint = line.normalize().wkb
         if fingerprint in seen:
             continue
         seen.add(fingerprint)
-        tags = graph.graph[u][v][key].get("highway", [])
-        tags = [tags] if isinstance(tags, str) else tags
-        main = int(any(tag in {"primary", "secondary", "tertiary"} for tag in tags))
-        simplified = line.simplify(1.5)
-        paths[main].append([list(TO_WGS84.transform(x, y)) for x, y in simplified.coords])
+        simplified = line.simplify([7, 3, 1.5][level])
+        lon, lat = TO_WGS84.transform(*zip(*simplified.coords))
+        paths[group].append(list(zip(lon, lat)))
+        name = attributes.get("name")
+        if level > 0 and group < 2 and isinstance(name, str) and line.length >= 100:
+            old = names.get(name)
+            if old is None or line.length > old[0]:
+                point = line.interpolate(0.5, normalized=True)
+                names[name] = (line.length, TO_WGS84.transform(point.x, point.y))
+    if not hasattr(streets, "bounds"):
+        nodes = streets.graph.nodes.values()
+        x = [node["x"] for node in nodes]
+        y = [node["y"] for node in nodes]
+        west, south = TO_WGS84.transform(min(x), min(y))
+        east, north = TO_WGS84.transform(max(x), max(y))
+        streets.bounds = [[south, west], [north, east]]
     return {
         "type": "FeatureCollection",
+        "bounds": streets.bounds,
+        "labels": [
+            {"name": name, "coordinates": coordinates}
+            for name, (_, coordinates) in sorted(names.items(), key=lambda item: -item[1][0])[:70]
+        ],
         "features": [
             {
                 "type": "Feature",
-                "properties": {"main": bool(main)},
+                "properties": {"class": group},
                 "geometry": {"type": "MultiLineString", "coordinates": lines},
             }
-            for main, lines in enumerate(paths) if lines
+            for group, lines in enumerate(paths) if lines
         ],
     }
+
+
+@lru_cache(maxsize=2)
+def estimator(mode):
+    return Exposure(router(mode), release())
+
+
+@app.post("/route/compare")
+def compare(request: ComparisonInput):
+    departure = pd.Timestamp(request.departure_utc).tz_convert("UTC")
+    source = estimator(PROFILES[request.profile])
+    if departure.floor("h") not in source.hours:
+        raise HTTPException(422, "Choose a departure hour from the active map release.")
+    speed = request.speed_kmh if request.speed_kmh is not None else SPEED_KMH[request.profile]
+    try:
+        result = source.compare(request.start.coordinates, request.end.coordinates, departure, speed)
+    except RouteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    result["run_id"] = release().run_id.iloc[0]
+    return result
 
 
 @app.post("/route")

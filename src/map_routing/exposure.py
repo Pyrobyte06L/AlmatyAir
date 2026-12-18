@@ -1,0 +1,196 @@
+"""Связь уличных рёбер с сеткой и оценка воздействия во времени."""
+
+from collections import Counter
+from functools import lru_cache
+from math import ceil, floor, hypot
+
+import networkx as nx
+import numpy as np
+import pandas as pd
+
+from src.map_routing.release import HOUR, TO_METRES
+from src.map_routing.routing import RouteError
+
+CELL_SIZE = 500
+MAX_DETOUR = 0.25
+MIN_IMPROVEMENT = 0.01
+
+
+class Exposure:
+    def __init__(self, router, data):
+        self.router = router
+        cells = data.drop_duplicates("location_id")
+        x, y = TO_METRES.transform(cells.lon.to_numpy(), cells.lat.to_numpy())
+        self.x0, self.y0 = float(min(x) - CELL_SIZE / 2), float(min(y) - CELL_SIZE / 2)
+        col = (x - self.x0 - CELL_SIZE / 2) / CELL_SIZE
+        row = (y - self.y0 - CELL_SIZE / 2) / CELL_SIZE
+        if not (np.allclose(col, np.rint(col), atol=1e-6, rtol=0)
+                and np.allclose(row, np.rint(row), atol=1e-6, rtol=0)):
+            raise ValueError("Expected cells on a regular 500 m grid.")
+        self.cells = dict(zip(zip(np.rint(col).astype(int), np.rint(row).astype(int)), cells.location_id))
+        self.hours = {
+            hour: {
+                int(cell.location_id): (float(cell.pm25), cell.coverage == "reliable")
+                for cell in frame.dropna(subset=["pm25"]).itertuples(index=False)
+            }
+            for hour, frame in data.groupby("time_utc")
+        }
+
+    @staticmethod
+    def crossings(a, b):
+        if a == b:
+            return []
+        return [(line - a) / (b - a) for line in range(floor(min(a, b)) + 1, ceil(max(a, b)))]
+
+    @lru_cache(maxsize=100_000)
+    def bind(self, edge):
+        # Каждую прямую в полилинии режем в точках пересечения линий сетки.
+        coords = list(self.router.lines[edge].coords)
+        result = []
+        offset = 0.0
+        for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+            length = hypot(x2 - x1, y2 - y1)
+            if length == 0:
+                continue
+            a, b = (x1 - self.x0) / CELL_SIZE, (x2 - self.x0) / CELL_SIZE
+            c, d = (y1 - self.y0) / CELL_SIZE, (y2 - self.y0) / CELL_SIZE
+            cuts = sorted({0, 1, *self.crossings(a, b), *self.crossings(c, d)})
+            for lo, hi in zip(cuts, cuts[1:]):
+                if (hi - lo) * length < 1e-8:
+                    continue
+                mid = (lo + hi) / 2
+                key = (floor(a + (b - a) * mid), floor(c + (d - c) * mid))
+                cell = self.cells.get(key)
+                stop = offset + hi * length
+                if result and result[-1][0] == cell:
+                    result[-1] = (cell, stop)
+                else:
+                    result.append((cell, stop))
+            offset += length
+        return result
+
+    def intervals(self, legs):
+        for leg in legs:
+            previous = 0.0
+            for cell, stop in self.bind(leg.edge):
+                distance = min(leg.end, stop) - max(leg.start, previous)
+                if distance > 0:
+                    yield cell, distance
+                if stop >= leg.end:
+                    break
+                previous = stop
+
+    def score(self, legs, departure, speed_kmh):
+        start = departure.floor("h")
+        seconds = (departure - start).total_seconds()
+        duration = sum(leg.length for leg in legs) * 3.6 / speed_kmh
+        total = covered = reliable = 0.0
+        by_hour = {}
+        for cell, metres in self.intervals(legs):
+            remaining = metres * 3.6 / speed_kmh
+            while remaining > 1e-8:
+                hour_index = floor(seconds / 3600)
+                hour = start + hour_index * HOUR
+                portion = min(remaining, (hour_index + 1) * 3600 - seconds)
+                by_hour[hour] = by_hour.get(hour, 0.0) + portion
+                observation = self.hours.get(hour, {}).get(cell)
+                if observation is not None:
+                    concentration, strong = observation
+                    covered += portion
+                    reliable += portion if strong else 0
+                    total += concentration * portion / 60
+                remaining -= portion
+                seconds += portion
+        return {
+            "exposure": total if duration - covered < 0.01 else None,
+            "mean_pm25": total * 60 / duration if duration - covered < 0.01 else None,
+            "coverage_pct": min(100.0, covered / duration * 100),
+            "reliable_pct": min(100.0, reliable / duration * 100),
+            "hours": [{"time_utc": hour.isoformat(), "seconds": round(amount, 2)}
+                      for hour, amount in by_hour.items()],
+        }
+
+    def edge_mean(self, edge, forecast):
+        length = weighted = 0.0
+        previous = 0.0
+        for cell, stop in self.bind(edge):
+            piece = stop - previous
+            previous = stop
+            observation = forecast.get(cell)
+            if observation is None or not observation[1]:
+                return None
+            weighted += observation[0] * piece
+            length += piece
+        return weighted / length if length else None
+
+    def compare(self, a, b, departure, speed_kmh):
+        start, finish = self.router.endpoints(a, b)
+        shortest = self.router.find(start, finish)
+        reference = self.score(shortest, departure, speed_kmh)
+        length = sum(part.length for part in shortest)
+        max_length = length * (1 + MAX_DETOUR)
+        reference_feature = self.router.feature(shortest, start, finish, speed_kmh)
+        reference_feature["properties"].update(reference)
+        result = {
+            "shortest": reference_feature,
+            "cleaner": None,
+            "reduction_pct": None,
+            "max_detour_pct": int(MAX_DETOUR * 100),
+            "status": "insufficient_coverage",
+            "departure_utc": departure.isoformat(),
+        }
+        if reference["reliable_pct"] < 99.999:
+            return result
+
+        graph = self.router.graph
+
+        @lru_cache(maxsize=None)
+        def in_range(node):
+            xy = graph.nodes[node]
+            x, y = xy["x"], xy["y"]
+            lower_bound = hypot(x - start.point.x, y - start.point.y)
+            lower_bound += hypot(x - finish.point.x, y - finish.point.y)
+            return lower_bound <= max_length
+
+        corridor = nx.subgraph_view(graph, filter_node=in_range)
+        # Эти веса нужны для получения вариантов, каждый оцениваем заново по времени.
+        departure_hour = departure.floor("h")
+        middle_hour = (departure + pd.Timedelta(seconds=length * 1.8 / speed_kmh)).floor("h")
+        hours = [h for h in dict.fromkeys([departure_hour, middle_hour]) if self.hours.get(h)]
+        best = reference["exposure"]
+        tested = {shortest}
+        used = Counter(part.edge for part in shortest)
+        result["status"] = "no_improvement"
+        for hour in hours:
+            forecast = self.hours[hour]
+            scale = max(1.0, sum(item[0] for item in forecast.values()) / len(forecast))
+            means = {}
+            for air_weight, overlap_weight in [(1, 0), (4, 0), (2, 0.65), (1, 1.0)]:
+                def cost(edge):
+                    if edge not in means:
+                        means[edge] = self.edge_mean(edge, forecast)
+                    value = means[edge]
+                    penalty = 8.0 if value is None else air_weight * value / scale
+                    return self.router.lines[edge].length * (1 + penalty + overlap_weight * used[edge])
+
+                try:
+                    candidate = self.router.find(start, finish, cost, corridor)
+                except RouteError:
+                    continue
+                if candidate in tested:
+                    continue
+                tested.add(candidate)
+                used.update(part.edge for part in candidate)
+                if sum(part.length for part in candidate) > max_length:
+                    continue
+                score = self.score(candidate, departure, speed_kmh)
+                if score["reliable_pct"] < 99.999 or score["exposure"] >= best:
+                    continue
+                if score["exposure"] > reference["exposure"] * (1 - MIN_IMPROVEMENT):
+                    continue
+                best = score["exposure"]
+                feature = self.router.feature(candidate, start, finish, speed_kmh)
+                feature["properties"].update(score)
+                result.update(cleaner=feature, status="improved",
+                              reduction_pct=100 * (reference["exposure"] - best) / reference["exposure"])
+        return result
