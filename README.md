@@ -87,3 +87,44 @@ SHAP values explain model output, not physical causes.
 Sources: OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF/Copernicus
 ERA5 and CAMS, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 via OSMnx and Geofabrik. OSM features describe the extract date, not historical road changes.
+
+## Local map and shortest route
+
+Run from the repository root with the project environment. Prepare one release
+from the team's observed table, or use `data/processed/sensor_hourly.parquet`
+from a local collection. Values come from AirGradient and the existing IDW
+interpolation on a 500 m grid.
+
+```sh
+python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet
+python -m src.map_routing.streets --bbox 76.915 43.235 76.957 43.261
+python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
+```
+
+Open [the local map](http://127.0.0.1:8088). Choose a travel profile, click A
+and B, then select **Find shortest route**. Each click is snapped to a street
+within 100 m. The route distance starts and ends at the snapped points. Route
+duration assumes the selected speed. The map shows PM2.5 independently of the
+route, including weak coverage and cells with no estimate.
+
+For the archived demo, a reproducible hour is `2026-12-15T06:00Z`. Supply it
+with `observed --hour 2026-12-15T06:00Z` if it exists in your table. With a
+local OSM XML extract or smaller overlapping extracts, append
+`--osm data/raw/osm/central/*.osm` to the street preparation command.
+The street data and Leaflet assets work locally after preparation. The app
+serves the downloaded street geometry as its base layer. Street data is
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+[Leaflet](https://leafletjs.com/) is distributed with its license in the vendor directory.
+
+To display a forecast, save the third output of `inference.batch()` as
+Parquet and publish it against the corresponding geography table.
+
+```sh
+python -m src.map_routing.release forecast --grid data/processed/grid_forecast.parquet --geography data/processed/geography.parquet --issue 2026-12-15T06:00Z
+```
+
+The server reads one fixed release and two cached street graphs from
+`data/processed/map_routing/`. Restart it after preparing replacement files.
+`GET /health` lists the release and available hours. `GET /map` returns
+GeoJSON for the selected UTC hour, and `POST /route` returns a GeoJSON line
+with distance, duration and snapping offsets.
