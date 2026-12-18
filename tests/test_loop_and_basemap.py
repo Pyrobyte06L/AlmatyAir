@@ -1,16 +1,19 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import geopandas as gpd
 import networkx as nx
 import pandas as pd
+from shapely import LineString
 
 from src.map_routing.basemap import Basemap, prepare
 from src.map_routing.exposure import Exposure
-from src.map_routing.loops import plan_loop
+from src.map_routing.loops import loop_shape, plan_loop
 from src.map_routing.release import HOUR, TO_WGS84
-from src.map_routing.routing import RouteError, Router
+from src.map_routing.routing import RouteError, Router, Traversal
 from src.map_routing.streets import permitted
 
 
@@ -68,3 +71,45 @@ class LoopTests(unittest.TestCase):
         self.assertAlmostEqual(route["properties"]["exposure"], 1680)
         with self.assertRaisesRegex(RouteError, "No loop found"):
             plan_loop(exposure, coords, 10000, 1, departure, 10)
+
+
+    def test_turns_ignore_minor_bends_and_count_lap_transition(self):
+        line = LineString([(0, 0), (100, 3), (300, 0), (300, 300), (0, 300), (0, 0)])
+        self.assertEqual(loop_shape(line, 1)[0], 3)
+        self.assertEqual(loop_shape(line, 2)[0], 7)
+
+    def test_turns_only_override_exposure_within_two_percent(self):
+        x, y = 655000, 4790000
+        graph = nx.MultiDiGraph()
+        points = [(0, 0), (400, 0), (400, 400), (0, 400),
+                  (-170, 0), (-170, 170), (-340, 170), (-340, 340), (0, 340)]
+        for i, (dx, dy) in enumerate(points):
+            graph.add_node(i, x=x + dx, y=y + dy)
+        cycles = [[0, 4, 5, 6, 7, 8, 0], [0, 1, 2, 3, 0]]
+        for nodes in cycles:
+            graph.add_edges_from(zip(nodes, nodes[1:]))
+        router = Router(graph)
+        paths = []
+        for nodes in cycles:
+            edges = [(u, v, 0) for u, v in zip(nodes, nodes[1:])]
+            paths.append(tuple(Traversal(edge, 0, router.lines[edge].length) for edge in edges))
+        scores = {
+            paths[0]: {"exposure": 100, "coverage_pct": 100, "reliable_pct": 100},
+            paths[1]: {"exposure": 101.5, "coverage_pct": 100, "reliable_pct": 100},
+        }
+        exposure = SimpleNamespace(router=router, score=lambda legs, *_: scores[legs])
+        start = TO_WGS84.transform(x, y)
+        departure = pd.Timestamp("2026-12-15T06:00Z")
+
+        def run():
+            with patch("src.map_routing.loops.candidates",
+                       return_value=[(1, path, 0) for path in paths]):
+                return plan_loop(exposure, start, 1500, 1, departure, 10)["route"]["properties"]
+
+        selected = run()
+        self.assertEqual(selected["exposure"], 101.5)
+        self.assertEqual(selected["turns"], 3)
+        scores[paths[1]]["exposure"] = 103
+        selected = run()
+        self.assertEqual(selected["exposure"], 100)
+        self.assertEqual(selected["turns"], 5)

@@ -121,7 +121,9 @@ reports that separately. It never selects a route outside the requested range.
 Select **Loop** to use just the start point and a total distance from 0.3 to
 50 km. Set the maximum lap count to 1, 2 or 3. The planner tests routes within
 ±10% of the target and chooses the lowest estimated PM2.5 exposure among
-candidates with reliable coverage. Each lap follows the same streets and uses
+candidates with reliable coverage as the reference. Within 2% of that minimum,
+the planner prefers fewer significant turns over the whole trip and longer
+stretches between turns. Each lap follows the same streets and uses
 its own traversal times. The search discards layouts with more than 25%
 repeated distance within a lap. If only partial reliable coverage is available, the
 app labels that limitation. If the search finds no loop within tolerance, it

@@ -306,6 +306,11 @@ function routeCard(kind, title, properties) {
     const deviation = properties.deviation_pct;
     laps.textContent = `${properties.laps} × ${(properties.lap_distance_m / 1000).toFixed(2)} km · ${deviation > 0 ? "+" : ""}${deviation.toFixed(1)}% vs target`;
     card.append(laps);
+    if (Number.isInteger(properties.turns)) {
+      const turns = document.createElement("p");
+      turns.textContent = `${properties.turns} significant ${properties.turns === 1 ? "turn" : "turns"}`;
+      card.append(turns);
+    }
   }
   if (properties.hours.length > 1) {
     const timing = document.createElement("p");
@@ -322,7 +327,7 @@ function displayLoop(result) {
   })]).addTo(map);
   routeCard("cleaner", "Loop", result.route.properties);
   status(result.status === "optimized"
-    ? "Lowest estimated exposure among the tested loops."
+    ? "Fewer turns among loops with similar estimated exposure."
     : "Loop found with incomplete reliable PM₂.₅ coverage.");
 }
 

@@ -1,16 +1,67 @@
 """Подбор замкнутого маршрута заданной суммарной длины."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 from heapq import nsmallest
 from itertools import count
-from math import atan2, hypot, pi
+from math import atan2, dist, hypot, pi, radians
+
+from shapely import LineString
+from shapely.ops import substring
 
 from src.map_routing.routing import RouteError, Traversal, distance_tree
 
 TOLERANCE = 0.10
 MAX_REUSED_SHARE = 0.25
 SECTORS = 12
+EXPOSURE_TOLERANCE = 0.02
+TURN_ANGLE = radians(40)
+SHAPE_TOLERANCE_M = 8
+
+
+@dataclass
+class LoopChoice:
+    laps: int
+    path: tuple
+    retraced: float
+    lap_length: float
+    score: dict
+
+
+def loop_shape(line, laps):
+    # Упрощение убирает мелкие изгибы геометрии OSM только для подсчёта поворотов.
+    vertices = list(line.simplify(SHAPE_TOLERANCE_M, preserve_topology=False).coords)[:-1]
+    size = len(vertices)
+    offsets = []
+    length = 0.0
+    for i, (x, y) in enumerate(vertices):
+        ax, ay = vertices[i - 1]
+        bx, by = vertices[(i + 1) % size]
+        ux, uy = x - ax, y - ay
+        vx, vy = bx - x, by - y
+        if abs(atan2(ux * vy - uy * vx, ux * vx + uy * vy)) >= TURN_ANGLE:
+            offsets.append(length)
+        length += dist((x, y), (bx, by))
+    if not offsets:
+        return 0, line.length
+    spans = [end - start for start, end in zip(offsets, offsets[1:])]
+    spans.append(length - offsets[-1] + offsets[0])
+    # Поворот у старта нужен только при переходе между кругами.
+    turns = len(offsets) * laps - int(offsets[0] == 0)
+    straight = sum(span ** 2 for span in spans) / length
+    return turns, straight
+
+
+def measure_loop(router, path, laps):
+    points = []
+    for leg in path:
+        section = substring(router.lines[leg.edge], leg.start, leg.end)
+        for point in section.coords:
+            if not points or point != points[-1]:
+                points.append(point)
+    points[-1] = points[0]
+    return loop_shape(LineString(points), laps)
 
 
 @lru_cache(maxsize=30_000)
@@ -95,34 +146,54 @@ def candidates(router, start, distance, max_laps):
 def plan_loop(exposure, coordinates, distance, max_laps, departure, speed_kmh):
     router = exposure.router
     start = router.snap(coordinates, "A")
-    best = None
+    comparable = []
+    lowest = float("inf")
+    fallback = None
     evaluated = 0
+
+    def deviation(choice):
+        return abs(choice.lap_length * choice.laps - distance)
+
     for laps, path, retraced in candidates(router, start, distance, max_laps):
         # Время идёт непрерывно: второй круг берёт слои воздуха своего времени.
-        repeated = path * laps
-        lengths = sum(leg.length for leg in path)
-        score = exposure.score(repeated, departure, speed_kmh)
+        score = exposure.score(path * laps, departure, speed_kmh)
+        choice = LoopChoice(laps, path, retraced, sum(leg.length for leg in path), score)
         evaluated += 1
-        reliable = score["reliable_pct"] >= 99.999
-        deviation = abs(lengths * laps - distance)
-        # При пробелах сохраняем маршрут с максимальной долей надёжных данных.
-        rank = (0, score["exposure"], deviation, retraced, laps) if reliable else (
-            1, -score["reliable_pct"], deviation, retraced, laps
-        )
-        if best is None or rank < best[0]:
-            best = rank, laps, repeated, retraced, lengths, score
-    if best is None:
+        value = score["exposure"]
+        if score["reliable_pct"] >= 99.999 and value is not None:
+            lowest = min(lowest, value)
+            if value <= lowest * (1 + EXPOSURE_TOLERANCE):
+                comparable.append(choice)
+        else:
+            # При пробелах сохраняем маршрут с максимальной долей надёжных данных.
+            rank = (-score["reliable_pct"], deviation(choice), retraced, laps)
+            if fallback is None or rank < fallback[0]:
+                fallback = rank, choice
+
+    if comparable:
+        finalists = (choice for choice in comparable
+                     if choice.score["exposure"] <= lowest * (1 + EXPOSURE_TOLERANCE))
+        best_rank = None
+        for choice in finalists:
+            turns, straight = measure_loop(router, choice.path, choice.laps)
+            rank = (turns, -straight, choice.score["exposure"], deviation(choice), choice.retraced)
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                selected = choice
+        turns = best_rank[0]
+        status = "optimized"
+    elif fallback is not None:
+        selected = fallback[1]
+        turns, _ = measure_loop(router, selected.path, selected.laps)
+        status = "insufficient_coverage"
+    else:
         raise RouteError("No loop found within 10% of the requested distance. Try another start or distance.")
-    rank, laps, path, retraced, lengths, score = best
-    route = router.feature(path, start, start, speed_kmh)
+
+    route = router.feature(selected.path * selected.laps, start, start, speed_kmh)
     route["geometry"]["coordinates"][-1] = route["geometry"]["coordinates"][0].copy()
     route["properties"].update(
-        score, laps=laps, lap_distance_m=round(lengths, 1), target_m=distance,
-        deviation_pct=100 * (lengths * laps - distance) / distance,
-        retraced_pct=100 * retraced, candidates=evaluated,
+        selected.score, laps=selected.laps, lap_distance_m=round(selected.lap_length, 1),
+        target_m=distance, deviation_pct=100 * (selected.lap_length * selected.laps - distance) / distance,
+        retraced_pct=100 * selected.retraced, candidates=evaluated, turns=turns,
     )
-    return {
-        "route": route,
-        "status": "optimized" if rank[0] == 0 else "insufficient_coverage",
-        "departure_utc": departure.isoformat(),
-    }
+    return {"route": route, "status": status, "departure_utc": departure.isoformat()}
