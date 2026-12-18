@@ -184,7 +184,31 @@ shows the variants actually used. You can browse the map hour independently
 of the departure hour and minute. Live routing accepts future times within
 the active release. Add `--next-hour` to start the release at the next whole UTC
 hour using data already available, or `--issue` for a labelled historical replay.
-Publication is currently run by command.
+
+### Hourly updates
+
+Run these commands from the repository root with the project environment and
+an OpenAQ key in `.env`. On Linux with a user systemd session, install the timer
+and start one initial update.
+
+```sh
+python -m src.map_routing.update --install-timer
+systemctl --user start almatyair-forecast.service
+systemctl --user list-timers almatyair-forecast.timer
+journalctl --user -u almatyair-forecast.service -n 40
+```
+
+The timer starts every hour on the hour while the user service manager is
+running. Each job refreshes a rolling 12-hour window from AirGradient, selects
+the newest complete ECMWF IFS run observed by the start hour plus 10 minutes and
+runs the existing model weights. It records a version in
+`data/processed/map_routing/releases/` and atomically replaces
+`release.parquet`. FastAPI reads the new version on its next request. A failed
+publication leaves the previous release active. A missing weather run allows
+E3, and a failed AirGradient request can reuse observations that pass the
+freshness check. The job writes its inputs and result to the systemd journal.
+Only one updater can run at a time. On systems without systemd, run or schedule
+`python -m src.map_routing.update` directly.
 
 For a local demo without the team bundle, train and publish the separate E3
 reserve model on the local network archive. Its weights are kept apart from

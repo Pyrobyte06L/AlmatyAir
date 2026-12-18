@@ -78,7 +78,7 @@ def forecast_grid(grid_path, geography_path):
     return result
 
 
-def save_release(frame, issue, kind, path=RELEASE, metadata=None):
+def save_release(frame, issue, kind, path=RELEASE, metadata=None, archive=None):
     issue = utc_hour(issue)
     data = frame.copy()
     if data.empty or data.location_id.ge(0).any():
@@ -110,6 +110,13 @@ def save_release(frame, issue, kind, path=RELEASE, metadata=None):
         temporary = Path(output.name)
     try:
         data.to_parquet(temporary, index=False)
+        if archive is not None:
+            archive.mkdir(parents=True, exist_ok=True)
+            archived = archive / f"{issue:%Y%m%dT%H}-{data.run_id.iloc[0]}.parquet"
+            try:
+                archived.hardlink_to(temporary)
+            except FileExistsError:
+                pass
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)

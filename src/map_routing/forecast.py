@@ -20,6 +20,7 @@ from src.models.tracking import experiment, save
 
 DEMO = config.ARTIFACTS_DIR / "map_e3.joblib"
 MAX_OBSERVATION_AGE = 6 * HOUR
+ISSUE_DELAY = pd.Timedelta(minutes=10)
 
 
 def demo_geography():
@@ -67,7 +68,7 @@ def observations(path, issue, published, sources, recent_path=RECENT):
     history = read_network(path)
     if recent_path.exists():
         recent = pd.read_parquet(recent_path)
-        recent = recent[recent.available_at.le(published)]
+        recent = recent[recent.available_at.le(published) & recent.pm25.notna()]
         recent = recent[["time_utc", "location_id", "pm25"]]
     else:
         recent = history.iloc[:0]
@@ -85,31 +86,38 @@ def observations(path, issue, published, sources, recent_path=RECENT):
     return values, latest.max()
 
 
-def capture_weather(run):
+def capture_weather(run, *, attempts=5, timeout=60):
     init = utc_hour(run)
     if init.hour % 6 or init > pd.Timestamp.now(tz="UTC"):
         raise ValueError("Expected a past ECMWF initialization at 00, 06, 12 or 18 UTC.")
     label = f"{init:%Y%m%d%H}"
+    dest = DIRECTORY / f"ifs_{label}.parquet"
+    if dest.exists():
+        return dest
     raw = config.RAW_DIR / "map_weather" / f"ifs_{label}.json"
     params = dict(WEATHER_PARAMS, models="ecmwf_ifs", run=f"{init:%Y-%m-%dT%H:%M}", forecast_days=4)
-    frame = unpack(fetch(config.OPEN_METEO_RUNS, params, raw))
+    frame = unpack(fetch(config.OPEN_METEO_RUNS, params, raw, attempts=attempts, timeout=timeout))
     frame["init_at"] = init
     frame["available_at"] = pd.Timestamp(raw.stat().st_mtime_ns, unit="ns", tz="UTC")
     frame["weather_run_id"] = label
     frame["availability_source"] = "observed"
-    dest = DIRECTORY / f"ifs_{label}.parquet"
     atomic_parquet(frame, dest)
     print(f"Saved {dest}", flush=True)
+    return dest
 
 
-def publish(path, issue=None, demo=False, weather_path=None, next_hour=False):
+def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *, live_issue=None, archive=None):
     cutoff = pd.Timestamp.now(tz="UTC")
     replay = issue is not None
-    if replay and next_hour:
-        raise ValueError("Choose either a historical issue or the next live hour.")
-    issue = utc_hour(issue) if replay else (cutoff.ceil("h") if next_hour else cutoff.floor("h"))
-    if replay and issue > cutoff.floor("h"):
-        raise ValueError("Replay issue cannot be in the future.")
+    if sum((replay, next_hour, live_issue is not None)) > 1:
+        raise ValueError("Choose a single forecast issue.")
+    if replay or live_issue is not None:
+        issue = utc_hour(issue if replay else live_issue)
+        if issue > cutoff.floor("h"):
+            raise ValueError("Explicit issue cannot be in the future.")
+    else:
+        issue = cutoff.ceil("h") if next_hour else cutoff.floor("h")
+    input_cutoff = issue + ISSUE_DELAY if replay else min(cutoff, issue + ISSUE_DELAY)
     if demo:
         hourly = joblib.load(DEMO)
         geo = demo_geography()
@@ -121,6 +129,8 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False):
         mapping = joblib.load(config.ARTIFACTS_DIR / "mapping.joblib")
         # Используем только явно предоставленные выпуски в формате models.
         weather = load_runs(path=weather_path) if weather_path is not None else None
+        if weather is not None:
+            weather = weather[weather.available_at.le(input_cutoff)]
 
     available = read_network(path).location_id.unique()
     required = set(mapping["sources"])
@@ -128,10 +138,12 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False):
     missing = required - set(geo.index)
     if missing:
         raise ValueError(f"Geography is missing {len(missing)} AirGradient locations.")
-    values, latest = observations(path, issue, issue + 10 * pd.Timedelta(minutes=1) if replay else cutoff, sources)
+    values, latest = observations(path, issue, input_cutoff, sources)
     stations, grid = hourly_grid(issue, values, geo, weather, hourly=hourly, mapping=mapping)
-    if grid.groupby("time_utc").pm25.count().eq(0).any():
-        raise ValueError("The forecast has hours without any spatial estimates.")
+    estimates = grid[np.isfinite(grid.pm25)].groupby("time_utc").size()
+    expected = pd.date_range(issue, periods=49, freq="h")
+    if len(estimates) != len(expected) or not estimates.index.isin(expected).all():
+        raise ValueError("The forecast must have spatial estimates for all 49 hours.")
     grid = grid.join(geo[["lat", "lon"]], on="location_id", validate="m:1")
     metadata = {
         "model": hourly["selected"],
@@ -141,8 +153,9 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False):
         "forecast_mode": "replay" if replay else "live",
         "published_at": pd.Timestamp.now(tz="UTC").isoformat(),
         "latest_observation": latest.isoformat(),
+        "weather_runs": ",".join(sorted(stations.weather_run_id.dropna().unique())),
     }
-    save_release(grid, issue, "forecast", metadata=metadata)
+    save_release(grid, issue, "forecast", metadata=metadata, archive=archive)
 
 
 def main():

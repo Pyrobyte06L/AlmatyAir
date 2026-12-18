@@ -21,20 +21,22 @@ PARAMS = dict(latitude=",".join(str(p[0]) for p in POINTS.values()),
 LOCAL = local()
 
 
-def fetch(url, params, cache: Path):
+def fetch(url, params, cache: Path, *, attempts=5, timeout=60):
     if not cache.exists():
         cache.parent.mkdir(parents=True, exist_ok=True)
-        for attempt in range(5):
+        for attempt in range(attempts):
             try:
                 if not hasattr(LOCAL, "session"):
                     LOCAL.session = requests.Session()
-                r = LOCAL.session.get(url, params=params, timeout=60)
+                r = LOCAL.session.get(url, params=params, timeout=timeout)
                 if r.status_code == 429:
                     print(r.text[:240], flush=True)
-                    time.sleep(65)
+                    if attempt + 1 < attempts:
+                        time.sleep(65)
                     continue
                 if r.status_code >= 500:
-                    time.sleep(5 * (attempt + 1))
+                    if attempt + 1 < attempts:
+                        time.sleep(5 * (attempt + 1))
                     continue
                 if not r.ok:
                     raise ValueError(r.text[:300])
@@ -44,7 +46,7 @@ def fetch(url, params, cache: Path):
                 tmp.replace(cache)
                 break
             except (requests.ConnectionError, requests.Timeout):
-                if attempt == 4:
+                if attempt + 1 == attempts:
                     raise
                 time.sleep(5 * (attempt + 1))
         else:

@@ -135,7 +135,7 @@ def health():
     departure_hours = visible_hours if earliest is None else visible_hours[visible_hours + HOUR > earliest]
     metadata = {key: first.get(key) for key in (
         "forecast_mode", "model", "model_source", "methods", "published_at",
-        "latest_observation", "geography_source",
+        "latest_observation", "geography_source", "weather_runs",
     )}
     return {
         "status": "ok",

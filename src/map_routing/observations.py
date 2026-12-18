@@ -61,10 +61,14 @@ def collect_recent(archive, locations, end, hours):
 
     current = pd.concat(chunks, ignore_index=True)
     if current.pm25.notna().sum() == 0:
-        raise ValueError("OpenAQ returned no usable observations in this window.")
+        raise RuntimeError("OpenAQ returned no usable observations in this window.")
     if RECENT.exists():
         current = pd.concat([pd.read_parquet(RECENT), current], ignore_index=True)
-    current = current.sort_values("available_at").drop_duplicates(["time_utc", "location_id"], keep="last")
+    # Берём время первой загрузки каждого значения, сохраняя отличающиеся поправки.
+    # Меньшее покрытие в более позднем ответе не отменяет уже принятый час.
+    current = current.dropna(subset=["pm25"]).sort_values("available_at")
+    previous = current.groupby(["time_utc", "location_id"]).pm25.shift()
+    current = current[current.pm25.ne(previous)]
     atomic_parquet(current, RECENT)
     print(f"Latest usable observation: {current.loc[current.pm25.notna(), 'time_utc'].max()}", flush=True)
 

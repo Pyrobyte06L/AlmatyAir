@@ -9,7 +9,8 @@ import pandas as pd
 from fastapi import HTTPException
 
 from src.collectors.osm import STATIC
-from src.map_routing import api, team_artifacts
+from src.features.forecast import WEATHER
+from src.map_routing import api, team_artifacts, update
 from src.map_routing.release import HOUR, save_release
 from src.models.inference import hourly_grid
 
@@ -25,6 +26,54 @@ class TestModel:
 
 
 class ForecastReleaseTests(unittest.TestCase):
+    def test_weather_uses_latest_complete_run_known_at_the_cutoff(self):
+        issue = pd.Timestamp("2026-12-18T06:00Z")
+        deadline = issue + pd.Timedelta(minutes=10)
+        points = list(update.config.WEATHER_POINTS)
+        times = pd.date_range(issue, periods=49, freq="h")
+        full = pd.MultiIndex.from_product([points, times], names=["point_id", "time_utc"]).to_frame(index=False)
+        full = full.assign(**{name: 1. for name in WEATHER[:-1]})
+        files = [Path("new.parquet"), Path("incomplete.parquet"), Path("eligible.parquet")]
+        runs = {
+            files[0]: full.assign(available_at=deadline + pd.Timedelta(minutes=1)),
+            files[1]: full.iloc[:-1].assign(available_at=issue - HOUR),
+            files[2]: full.assign(available_at=issue - 6 * HOUR),
+        }
+        with patch.object(update, "capture_weather", side_effect=files) as capture, patch.object(
+            update, "load_runs", side_effect=lambda path: runs[path]
+        ), patch.object(update, "utc_now", return_value=deadline + HOUR):
+            self.assertEqual(update.latest_weather(issue), files[2])
+            self.assertEqual([call.args[0] for call in capture.call_args_list],
+                             [issue, issue - 6 * HOUR, issue - 12 * HOUR])
+
+    def test_update_reuses_weather_and_archive_for_fixed_live_issue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            weather = path / "ifs.parquet"
+            with patch.object(update, "DIRECTORY", path), patch.object(
+                update, "utc_now", return_value=T + pd.Timedelta(minutes=1)
+            ), patch.object(update, "latest_weather", return_value=weather), patch.object(
+                update, "collect_recent", side_effect=RuntimeError("Temporary provider failure")
+            ) as collect, patch.object(update, "publish") as publish:
+                update.update()
+            self.assertEqual(collect.call_args.args[2], T)
+            self.assertEqual(publish.call_args.kwargs,
+                             dict(live_issue=T, weather_path=weather, archive=path / "releases"))
+
+    def test_archive_matches_the_active_release_and_survives_the_next_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "release.parquet"
+            archive = path.parent / "archive"
+            frame = pd.DataFrame(dict(location_id=[-1], lat=[43.25], lon=[76.93], time_utc=[T],
+                                      support=[4], reliable=[1], pm25=[10]))
+            save_release(frame, T, "forecast", path, archive=archive)
+            first, = archive.glob("*.parquet")
+            self.assertEqual(first.read_bytes(), path.read_bytes())
+            save_release(frame.assign(pm25=19), T, "forecast", path, archive=archive)
+            self.assertEqual(len(list(archive.glob("*.parquet"))), 2)
+            self.assertEqual(pd.read_parquet(first).pm25.item(), 10)
+            self.assertEqual(pd.read_parquet(path).pm25.item(), 19)
+
     def test_recover_team_station_features_in_training_order(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)
