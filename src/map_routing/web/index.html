@@ -31,6 +31,10 @@
       </section>
       <section>
         <h2>Route planner</h2>
+        <div class="profiles modes" role="group" aria-label="Route type">
+          <button type="button" data-mode="point-to-point" aria-pressed="true">A to B</button>
+          <button type="button" data-mode="loop" aria-pressed="false">Loop</button>
+        </div>
         <div class="profiles" role="group" aria-label="Travel profile">
           <button type="button" data-profile="walk" aria-pressed="true">Walk</button>
           <button type="button" data-profile="run" aria-pressed="false">Run</button>
@@ -38,6 +42,12 @@
         </div>
         <button class="point" type="button" id="choose-a" aria-pressed="true"><b>A</b><span id="point-a">Choose start on map</span></button>
         <button class="point" type="button" id="choose-b" aria-pressed="false"><b>B</b><span id="point-b">Choose destination on map</span></button>
+        <div class="route-fields" id="loop-fields" hidden>
+          <div><label for="distance-target">Total distance <span>km</span></label>
+            <input type="number" id="distance-target" required min="0.3" max="50" step="0.1" value="5"></div>
+          <div><label for="max-laps">Lap limit</label>
+            <select id="max-laps"><option value="1">1 lap</option><option value="2">Up to 2 laps</option><option value="3" selected>Up to 3 laps</option></select></div>
+        </div>
         <div class="route-fields">
           <div><label for="speed">Speed <span>km/h</span></label>
             <input type="number" id="speed" required min="1" max="50" step="0.1" value="4.5"></div>
@@ -53,6 +63,7 @@
     <section class="map-area" aria-label="Interactive map">
       <div id="map"></div>
       <button type="button" id="routing-area" disabled>Routing area</button>
+      <p id="map-status" role="status" hidden></p>
     </section>
   </main>
 </body>

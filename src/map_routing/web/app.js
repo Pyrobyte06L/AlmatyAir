@@ -3,6 +3,7 @@ const map = L.map("map", {preferCanvas: true, minZoom: 10, maxZoom: 18}).setView
 map.attributionControl.setPrefix(false);
 map.attributionControl.addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://openaq.org/">OpenAQ</a>');
 map.createPane("air").style.zIndex = 310;
+map.createPane("street-casing").style.zIndex = 326;
 map.createPane("streets").style.zIndex = 330;
 map.createPane("extent").style.zIndex = 390;
 map.createPane("route").style.zIndex = 450;
@@ -16,8 +17,9 @@ const hours = new Intl.DateTimeFormat("en-GB", {
 const points = {};
 const pins = {};
 let profile = "walk";
+let mode = "point-to-point";
 let picking = "a";
-let airLayer, streetLayer, labels, extent, routes;
+let airLayer, streetLayer, casingLayer, labels, extent, routes;
 let profiles = [];
 let streetRequestsEnabled = false;
 let mapRequest = 0;
@@ -45,7 +47,9 @@ function departure() {
 function updateDeparture() {
   const time = departure();
   get("departure").textContent = Number.isNaN(+time) ? "" : `Departs ${hours.format(time)} · Almaty time`;
-  get("build").disabled = !profiles.includes(profile) || !points.a || !points.b ||
+  const enoughPoints = points.a && (mode === "loop" || points.b);
+  const distanceValid = mode !== "loop" || get("distance-target").checkValidity();
+  get("build").disabled = !profiles.includes(profile) || !enoughPoints || !distanceValid ||
     !get("speed").checkValidity() || !get("minute").checkValidity() || Number.isNaN(+time);
 }
 
@@ -97,8 +101,30 @@ async function loadHour(value) {
   }
 }
 
+function streetStyle({properties}, casing = false) {
+  const zoom = map.getZoom();
+  const {class: rank, structure} = properties;
+  const weights = [
+    [0.95, 0.7, 0.48, 0.25], [1.2, 0.95, 0.55, 0.35],
+    [1.6, 1.3, 0.65, 0.44], [2.2, 1.8, 0.95, 0.55],
+    [2.8, 2.3, 1.25, 0.72], [3.7, 3.1, 1.8, 1.0],
+    [5.2, 4.4, 2.6, 1.45], [7.5, 6.4, 4.0, 2.05], [10, 8.5, 5.5, 2.8],
+  ];
+  const weight = weights[Math.max(0, Math.min(weights.length - 1, Math.round(zoom) - 10))][rank];
+  const tunnel = structure === "tunnel";
+  if (casing) {
+    return {color: "#f8f8ef", weight: weight + (structure === "bridge" ? 2.6 : 1.8),
+            opacity: zoom >= 15 && !tunnel && rank < 3 ? 0.94 : 0, lineCap: "round", lineJoin: "round"};
+  }
+  return {
+    color: ["#515f62", "#68766d", "#7d8a81", "#9aa39b"][rank],
+    weight, opacity: tunnel ? 0.63 : [0.92, 0.87, 0.76, 0.66][rank],
+    dashArray: tunnel ? `${Math.max(4, weight * 1.35)} ${Math.max(2, weight * 0.85)}` : null,
+    lineCap: "round", lineJoin: "round",
+  };
+}
+
 async function loadStreets() {
-  if (!profiles.length) return;
   const request = ++streetRequest;
   const zoom = map.getZoom();
   const detail = zoom >= 15 ? "paths" : zoom >= 13 ? "streets" : "overview";
@@ -108,15 +134,14 @@ async function loadStreets() {
     const streets = await api(`/streets?detail=${detail}&bbox=${bounds.join(",")}`);
     if (request !== streetRequest) return;
     if (streetLayer) streetLayer.remove();
-    const classes = [
-      {color: "#68766d", weight: zoom >= 13 ? 2.1 : 1.2, opacity: 0.83},
-      {color: "#7e8880", weight: zoom >= 15 ? 1.45 : 0.8, opacity: 0.65},
-      {color: "#909893", weight: 0.65, opacity: 0.6},
-    ];
-    streetLayer = L.geoJSON(streets, {
-      pane: "streets", interactive: false,
-      style: ({properties}) => classes[properties.class],
+    if (casingLayer) casingLayer.remove();
+    casingLayer = L.geoJSON(streets, {
+      pane: "street-casing", interactive: false, style: (feature) => streetStyle(feature, true),
     }).addTo(map);
+    streetLayer = L.geoJSON(streets, {
+      pane: "streets", interactive: false, style: streetStyle,
+    }).addTo(map);
+    get("map-status").hidden = true;
     if (labels) labels.remove();
     labels = L.layerGroup().addTo(map);
     const occupied = [];
@@ -134,7 +159,7 @@ async function loadStreets() {
       L.marker(position, {icon, interactive: false, keyboard: false}).addTo(labels);
       occupied.push(pixel);
     }
-    if (!extent) {
+    if (!extent && streets.bounds) {
       extent = L.rectangle(streets.bounds, {
         pane: "extent", color: "#415e71", opacity: 0.65, weight: 1.35, dashArray: "7 6", fill: false,
         interactive: false,
@@ -145,8 +170,10 @@ async function loadStreets() {
         map.fitBounds(extent.getBounds(), {padding: [22, 22], maxZoom: 14});
       });
     }
-  } catch {
-    // Карта воздуха и маршруты остаются доступны при сбое отрисовки улиц.
+  } catch (error) {
+    if (request !== streetRequest) return;
+    get("map-status").textContent = error.message;
+    get("map-status").hidden = false;
   }
 }
 
@@ -158,6 +185,8 @@ map.on("moveend", () => {
 });
 map.on("zoomend", () => {
   if (airLayer) airLayer.setStyle(airStyle);
+  if (streetLayer) streetLayer.setStyle(streetStyle);
+  if (casingLayer) casingLayer.setStyle((feature) => streetStyle(feature, true));
 });
 get("show-air").addEventListener("change", (event) => {
   if (!airLayer) return;
@@ -167,8 +196,30 @@ get("show-air").addEventListener("change", (event) => {
 function selectionChanged() {
   clearRoutes();
   updateDeparture();
-  if (points.a && points.b && profiles.includes(profile)) status("Ready to compare routes.");
+  if (points.a && (mode === "loop" || points.b) && profiles.includes(profile)) {
+    status(mode === "loop" ? "Ready to find a loop." : "Ready to compare routes.");
+  }
 }
+for (const button of document.querySelectorAll("[data-mode]")) {
+  button.addEventListener("click", () => {
+    mode = button.dataset.mode;
+    const loop = mode === "loop";
+    for (const choice of document.querySelectorAll("[data-mode]")) {
+      choice.setAttribute("aria-pressed", String(button === choice));
+    }
+    get("choose-b").hidden = loop;
+    get("loop-fields").hidden = !loop;
+    get("build").textContent = loop ? "Find loop" : "Compare routes";
+    if (points.b && pins.b) {
+      if (loop) pins.b.remove();
+      else pins.b.addTo(map);
+    }
+    pick(!points.a ? "a" : !loop && !points.b ? "b" : null);
+    status(loop ? "Choose a start and a total distance." : "Select points A and B inside the routing area.");
+    selectionChanged();
+  });
+}
+
 get("hour").addEventListener("change", () => {
   selectionChanged();
   loadHour(get("hour").value);
@@ -188,7 +239,7 @@ map.on("click", ({latlng}) => {
   const icon = L.divIcon({className: `pin pin-${key}`, html: letter, iconSize: [30, 30], iconAnchor: [15, 15]});
   pins[key] = L.marker(latlng, {icon, title: `Point ${letter}`}).addTo(map);
   get("point-" + key).textContent = `${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}`;
-  pick(!points.a ? "a" : !points.b ? "b" : null);
+  pick(!points.a ? "a" : mode !== "loop" && !points.b ? "b" : null);
   selectionChanged();
   if (picking) status(`Select point ${picking.toUpperCase()} on the map.`);
 });
@@ -202,7 +253,7 @@ for (const button of document.querySelectorAll("[data-profile]")) {
     selectionChanged();
   });
 }
-for (const field of ["speed", "minute"]) {
+for (const field of ["speed", "minute", "distance-target", "max-laps"]) {
   get(field).addEventListener("input", selectionChanged);
 }
 get("reset").addEventListener("click", () => {
@@ -210,12 +261,13 @@ get("reset").addEventListener("click", () => {
   for (const key of ["a", "b"]) {
     if (pins[key]) pins[key].remove();
     delete points[key];
+    delete pins[key];
   }
   get("point-a").textContent = "Choose start on map";
   get("point-b").textContent = "Choose destination on map";
   pick("a");
   updateDeparture();
-  status("Select points A and B inside the routing area.");
+  status(mode === "loop" ? "Choose a start and a total distance." : "Select points A and B inside the routing area.");
 });
 
 function routeCard(kind, title, properties) {
@@ -233,6 +285,12 @@ function routeCard(kind, title, properties) {
   air.textContent = exposure === null ? "PM₂.₅ estimate incomplete for this route." :
     `Mean ${mean_pm25.toFixed(1)} µg/m³ · Exposure ${exposure.toFixed(1)} µg·min/m³`;
   card.append(heading, summary, air);
+  if (properties.laps) {
+    const laps = document.createElement("p");
+    const deviation = properties.deviation_pct;
+    laps.textContent = `${properties.laps} × ${(properties.lap_distance_m / 1000).toFixed(2)} km · ${deviation > 0 ? "+" : ""}${deviation.toFixed(1)}% vs target`;
+    card.append(laps);
+  }
   if (properties.hours.length > 1) {
     const timing = document.createElement("p");
     timing.textContent = `Uses ${properties.hours.length} map hours.`;
@@ -241,43 +299,64 @@ function routeCard(kind, title, properties) {
   get("result").append(card);
 }
 
+function displayLoop(result) {
+  routes = L.featureGroup([L.geoJSON(result.route, {
+    pane: "route", interactive: false,
+    style: {color: "#087b5b", weight: 6, opacity: 0.95},
+  })]).addTo(map);
+  routeCard("cleaner", "Loop", result.route.properties);
+  status(result.status === "optimized"
+    ? "Lowest estimated exposure among the tested loops."
+    : "Loop found with incomplete reliable PM₂.₅ coverage.");
+}
+
+function displayComparison(result) {
+  const shortest = L.geoJSON(result.shortest, {
+    pane: "route", interactive: false,
+    style: {color: "#384788", weight: 6.5, opacity: 0.95, dashArray: result.cleaner ? "8 8" : null},
+  });
+  routes = L.featureGroup([shortest]).addTo(map);
+  routeCard("shortest", "Shortest route", result.shortest.properties);
+  if (result.cleaner) {
+    routes.addLayer(L.geoJSON(result.cleaner, {
+      pane: "route", interactive: false, style: {color: "#087b5b", weight: 5.5, opacity: 0.95},
+    }));
+    routeCard("cleaner", "Lower-exposure route", result.cleaner.properties);
+    status(`${result.reduction_pct.toFixed(1)}% lower estimated exposure than the shortest route.`);
+  } else if (result.status === "insufficient_coverage") {
+    status("Reliable PM₂.₅ coverage is incomplete along the shortest route.");
+  } else {
+    status(`No clear exposure reduction found within a ${result.max_detour_pct}% detour.`);
+  }
+}
+
 get("build").addEventListener("click", async () => {
   clearRoutes();
   const request = routeRequest;
   get("build").disabled = true;
-  status("Comparing routes…");
+  const loop = mode === "loop";
+  status(loop ? "Finding a loop…" : "Comparing routes…");
+  const options = loop
+    ? {distance_km: Number(get("distance-target").value), max_laps: Number(get("max-laps").value)}
+    : {end: points.b};
   try {
-    const result = await api("/route/compare", {
+    const result = await api(loop ? "/route/loop" : "/route/compare", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
-        start: points.a, end: points.b, profile, speed_kmh: Number(get("speed").value),
-        departure_utc: departure().toISOString(),
+        start: points.a, profile, speed_kmh: Number(get("speed").value),
+        departure_utc: departure().toISOString(), ...options,
       }),
     });
     if (request !== routeRequest) return;
-    const shortest = L.geoJSON(result.shortest, {
-      pane: "route", interactive: false,
-      style: {color: "#384788", weight: 6.5, opacity: 0.95, dashArray: result.cleaner ? "8 8" : null},
-    });
-    routes = L.featureGroup([shortest]).addTo(map);
-    routeCard("shortest", "Shortest route", result.shortest.properties);
-    if (result.cleaner) {
-      routes.addLayer(L.geoJSON(result.cleaner, {
-        pane: "route", interactive: false, style: {color: "#087b5b", weight: 5.5, opacity: 0.95},
-      }));
-      routeCard("cleaner", "Lower-exposure route", result.cleaner.properties);
-      status(`${result.reduction_pct.toFixed(1)}% lower estimated exposure than the shortest route.`);
-    } else if (result.status === "insufficient_coverage") {
-      status("Reliable PM₂.₅ coverage is incomplete along the shortest route.");
-    } else {
-      status(`No clear exposure reduction found within a ${result.max_detour_pct}% detour.`);
-    }
+    if (loop) displayLoop(result);
+    else displayComparison(result);
     get("result").hidden = false;
     if (window.matchMedia("(min-width: 731px)").matches) {
       get("result").scrollIntoView({block: "nearest"});
     }
-    const bounds = routes.getBounds().extend(pins.a.getLatLng()).extend(pins.b.getLatLng());
+    const bounds = routes.getBounds().extend(pins.a.getLatLng());
+    if (!loop) bounds.extend(pins.b.getLatLng());
     map.fitBounds(bounds, {padding: [36, 36], maxZoom: 16});
   } catch (error) {
     if (request === routeRequest) status(error.message, true);

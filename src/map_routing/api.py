@@ -1,20 +1,23 @@
 """Локальное демо карты и базовой маршрутизации."""
 
+import json
 from functools import lru_cache
 from math import isfinite
 from pathlib import Path
 from threading import Lock
 from typing import Literal
 
+import geopandas as gpd
 import osmnx as ox
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
-from shapely import box
 
 from src import config
+from src.map_routing.basemap import BASEMAP, Basemap
 from src.map_routing.exposure import Exposure
+from src.map_routing.loops import plan_loop
 from src.map_routing.release import DIRECTORY, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
 from src.map_routing.streets import PROFILES
@@ -41,6 +44,15 @@ class RouteInput(BaseModel):
 
 class ComparisonInput(RouteInput):
     departure_utc: AwareDatetime
+
+
+class LoopInput(BaseModel):
+    start: PointInput
+    profile: Literal["walk", "run", "bike"] = "walk"
+    speed_kmh: float | None = Field(default=None, ge=1, le=50)
+    departure_utc: AwareDatetime
+    distance_km: float = Field(ge=0.3, le=50)
+    max_laps: int = Field(default=3, ge=1, le=3)
 
 
 @lru_cache(maxsize=1)
@@ -124,13 +136,28 @@ def map_at(hour):
     }
 
 
-def street_class(tags):
-    tags = {tags} if isinstance(tags, str) else set(tags)
-    if tags & {"motorway", "trunk", "primary", "secondary", "primary_link", "secondary_link"}:
-        return 0
-    if tags & {"tertiary", "tertiary_link", "residential", "unclassified", "living_street"}:
-        return 1
-    return 2
+@lru_cache(maxsize=1)
+def basemap():
+    if not BASEMAP.exists():
+        raise HTTPException(503, "Street basemap unavailable. Prepare it from an OSM extract.")
+    return Basemap(gpd.read_parquet(BASEMAP))
+
+
+@lru_cache(maxsize=1)
+def routing_bounds():
+    metadata = DIRECTORY / "routing_bounds.json"
+    if metadata.exists():
+        west, south, east, north = json.loads(metadata.read_text())
+        return [[south, west], [north, east]]
+    # Ранее подготовленные графы можно использовать без пересборки.
+    for mode in ("walk", "bike"):
+        if (DIRECTORY / f"{mode}.graphml").exists():
+            nodes = router(mode).graph.nodes.values()
+            x = [node["x"] for node in nodes]
+            y = [node["y"] for node in nodes]
+            lon, lat = TO_WGS84.transform(x, y)
+            return [[min(lat), min(lon)], [max(lat), max(lon)]]
+    return None
 
 
 @app.get("/streets")
@@ -148,67 +175,30 @@ def streets(detail: Literal["overview", "streets", "paths"] = "overview", bbox: 
 
 @lru_cache(maxsize=8)
 def streets_at(detail, area):
-    streets = router("walk")
-    level = {"overview": 0, "streets": 1, "paths": 2}[detail]
-    paths = [[], [], []]
-    names = {}
-    seen = set()
-    if area:
-        west, south, east, north = area
-        corners = [TO_METRES.transform(x, y) for x in (west, east) for y in (south, north)]
-        x, y = zip(*corners)
-        indices = streets.index.query(box(min(x), min(y), max(x), max(y)), predicate="intersects")
-        edges = (streets.keys[index] for index in indices)
-    else:
-        edges = iter(streets.lines)
-    for edge in edges:
-        u, v, key = edge
-        line = streets.lines[edge]
-        attributes = streets.graph[u][v][key]
-        group = street_class(attributes.get("highway", []))
-        if group > level:
-            continue
-        fingerprint = line.normalize().wkb
-        if fingerprint in seen:
-            continue
-        seen.add(fingerprint)
-        simplified = line.simplify([7, 3, 1.5][level])
-        lon, lat = TO_WGS84.transform(*zip(*simplified.coords))
-        paths[group].append(list(zip(lon, lat)))
-        name = attributes.get("name")
-        if level > 0 and group < 2 and isinstance(name, str) and line.length >= 100:
-            old = names.get(name)
-            if old is None or line.length > old[0]:
-                point = line.interpolate(0.5, normalized=True)
-                names[name] = (line.length, TO_WGS84.transform(point.x, point.y))
-    if not hasattr(streets, "bounds"):
-        nodes = streets.graph.nodes.values()
-        x = [node["x"] for node in nodes]
-        y = [node["y"] for node in nodes]
-        west, south = TO_WGS84.transform(min(x), min(y))
-        east, north = TO_WGS84.transform(max(x), max(y))
-        streets.bounds = [[south, west], [north, east]]
-    return {
-        "type": "FeatureCollection",
-        "bounds": streets.bounds,
-        "labels": [
-            {"name": name, "coordinates": coordinates}
-            for name, (_, coordinates) in sorted(names.items(), key=lambda item: -item[1][0])[:70]
-        ],
-        "features": [
-            {
-                "type": "Feature",
-                "properties": {"class": group},
-                "geometry": {"type": "MultiLineString", "coordinates": lines},
-            }
-            for group, lines in enumerate(paths) if lines
-        ],
-    }
+    result = basemap().collection(detail, area)
+    result["bounds"] = routing_bounds()
+    return result
 
 
 @lru_cache(maxsize=2)
 def estimator(mode):
     return Exposure(router(mode), release())
+
+
+@app.post("/route/loop")
+def loop(request: LoopInput):
+    departure = pd.Timestamp(request.departure_utc).tz_convert("UTC")
+    source = estimator(PROFILES[request.profile])
+    if departure.floor("h") not in source.hours:
+        raise HTTPException(422, "Choose a departure hour from the active map release.")
+    speed = request.speed_kmh if request.speed_kmh is not None else SPEED_KMH[request.profile]
+    try:
+        result = plan_loop(source, request.start.coordinates, request.distance_km * 1000,
+                           request.max_laps, departure, speed)
+    except RouteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    result["run_id"] = release().run_id.iloc[0]
+    return result
 
 
 @app.post("/route/compare")

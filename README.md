@@ -88,7 +88,7 @@ Sources: OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF/Copernicus
 ERA5 and CAMS, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 via OSMnx and Geofabrik. OSM features describe the extract date, not historical road changes.
 
-## Local map and A-to-B route comparison
+## Local map, A-to-B comparison and loops
 
 Run from the repository root with the project environment. Prepare one release
 from the team's observed table, or use `data/processed/sensor_hourly.parquet`
@@ -98,6 +98,7 @@ interpolation on a 500 m grid.
 ```sh
 python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hours 6
 python -m src.map_routing.streets --bbox 76.825 43.185 77.03 43.318
+python -m src.map_routing.basemap --bbox 76.825 43.185 77.03 43.318
 python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
 ```
 
@@ -109,6 +110,15 @@ tests alternative paths within a 25% detour and only shows a lower-exposure
 route if the estimated reduction is at least 1% with reliable coverage along
 both routes.
 
+Select **Loop** to use just the start point and a total distance from 0.3 to
+50 km. Set the maximum lap count to 1, 2 or 3. The planner tests routes within
+±10% of the target and chooses the lowest estimated PM2.5 exposure among
+candidates with reliable coverage. Each lap follows the same streets and uses
+its own traversal times. The search discards layouts with more than 25%
+repeated distance within a lap. If only partial reliable coverage is available, the
+app labels that limitation. If the search finds no loop within tolerance, it
+reports that result without changing the requested distance.
+
 Exposure is the sum of PM2.5 × minutes along the path (µg·min/m³). Each portion
 uses its 500 m cell and the map hour at the actual time of traversal. A portion
 crossing an hour boundary uses both hours. The figure is a concentration-time
@@ -117,11 +127,13 @@ measure. The search tests a limited set of candidates.
 For the archived demo, use `observed --hour 2026-12-15T01:00Z --hours 6` if those
 hours exist in your table. The map shows the same hours for actual archived
 measurements. Major roads are visible at city scale. Residential streets and
-paths appear as you zoom in. The **Routing area** button zooms to the street
+paths appear as you zoom in, and widths increase with zoom. The basemap
+includes roads that prohibit pedestrians or bicycles. Access restrictions
+apply in the corresponding routing graphs. The **Routing area** button zooms to the street
 network. You can also hide the PM2.5 layer.
 
-With a local OSM XML extract, append `--osm PATH.osm` to the street preparation
-command. For a Geofabrik Kazakhstan PBF, use `osmium extract` with the same
+With a local, unfiltered OSM XML extract, append `--osm PATH.osm` to both
+the routing and basemap preparation commands. For a Geofabrik Kazakhstan PBF, use `osmium extract` with the same
 bounding box and convert the clipped extract to XML with `osmium cat`.
 The map uses the cached street geometry and local Leaflet assets.
 Street data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
@@ -140,4 +152,6 @@ The server reads one fixed release and two cached street graphs from
 GeoJSON for the selected UTC hour, and `POST /route` returns a GeoJSON line
 with distance, duration and snapping offsets. `POST /route/compare` adds a
 timezone-aware `departure_utc` and returns the shortest reference, an optional
-lower-exposure route, coverage, time spent per hour and the estimated reduction.
+lower-exposure route, coverage, time spent per hour and the estimated reduction. `POST /route/loop` takes
+`start`, `distance_km`, `max_laps`, the profile and the departure time. It
+returns a closed GeoJSON line, per-lap and total distance, exposure and coverage.

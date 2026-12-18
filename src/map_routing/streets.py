@@ -1,6 +1,7 @@
 """Подготовка локальных графов улиц из OpenStreetMap."""
 
 import argparse
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -100,6 +101,10 @@ def main():
         finally:
             temporary.unlink(missing_ok=True)
         print(f"{mode}: {len(graph)} nodes, {graph.number_of_edges()} edges")
+    metadata = DIRECTORY / "routing_bounds.json"
+    temporary = metadata.with_suffix(".tmp")
+    temporary.write_text(json.dumps(bbox))
+    temporary.replace(metadata)
 
 
 if __name__ == "__main__":

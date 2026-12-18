@@ -83,3 +83,8 @@ button:disabled { opacity: .5; cursor: default; }
 #map { background: #edf1e7; }
 #routing-area { position: absolute; top: 12px; right: 12px; z-index: 600; border: 1px solid #bbc9c3; border-radius: 7px; padding: 7px 11px; background: #fff; font-weight: 650; font-size: 13px; }
 .street-label { color: #46564e; font: 600 10px/1.1 system-ui, sans-serif; white-space: nowrap; pointer-events: none; text-shadow: 1px 1px 1px #fff, -1px -1px 1px #fff; }
+
+.profiles.modes { grid-template-columns: repeat(2, 1fr); }
+.route-fields[hidden], .point[hidden] { display: none; }
+#loop-fields { margin-top: 12px; }
+#map-status { position: absolute; z-index: 600; bottom: 28px; left: 12px; padding: 8px 11px; border-radius: 7px; background: #fff; color: #67434a; font-size: 13px; }
