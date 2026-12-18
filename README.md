@@ -1,5 +1,33 @@
 # AlmatyAir
 
+## Optional time-of-day comparison
+
+The [standalone HTML report](reports/time_of_day.html) compares four hourly
+specialists with frozen global E6. This is an opt-in experiment, not a change
+to the default forecasts. It uses **target** time in Asia/Almaty: morning
+[07:00, 10:00), day [10:00, 17:00), evening [17:00, 21:00), night otherwise.
+
+With the existing E6 hourly cache, frozen hourly bundle, observed network,
+station catalog, geography and archived IFS runs already in place, run offline:
+
+```sh
+python -m src.models.time_of_day
+python -m unittest discover -s tests -v
+python -m src.models.time_of_day_evaluation
+```
+
+The first command only trains the four specialists in `artifacts/time_of_day/`.
+The comparison writes [separate CSVs and charts](reports/figures/time_of_day)
+and logs to the local MLflow experiment `M2_TimeOfDay`. The October–December
+window is retrospective: it was already scored for E6. Do not tune on it.
+
+For station inference use `src.models.time_of_day_inference.batch(issue,
+observations, geography, weather)` with the same inputs as the original hourly
+batch. The return value is a single DataFrame for h=0 through 48, including
+the assigned period, actual method and top-three contributions. Missing weather
+uses the original E3 fallback. Daily models, grid publication and the default
+entry point are not affected.
+
 ## Backend models
 
 Run from the repository root in an isolated **Python 3.11** environment.
