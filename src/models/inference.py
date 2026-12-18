@@ -58,45 +58,66 @@ def provenance(x, method, bundle):
                 point_id=x.point_id.values, weather_grid_id=grid, fallback_reason=fallback)
 
 
-def batch(issue, observations, geography, weather, cams=None):
-    # Вход: только доступные к срезу факты; индекс наблюдений — начало часа UTC.
+def make_builder(issue, observations, geography, weather, cams=None):
+    # Вход: доступные к срезу факты с индексом начала часа UTC.
     issue = pd.Timestamp(issue).tz_convert("UTC")
     if issue != issue.floor("h"):
         raise ValueError("Issue must be an hour boundary")
-    start = issue - 168*HOUR
+    start = issue - 168 * HOUR
     if not observations.empty:
         start = min(start, observations.index.min())
     times = pd.date_range(start, issue, freq="h")
     values = observations[observations.index < issue].reindex(times)
-    builder = Builder(values, geography, weather, cams)
-    hourly = load("hourly")
-    stations, daily = [], []
+    return issue, Builder(values, geography, weather, cams)
+
+
+def station_hours(issue, builder, hourly, explain):
+    stations = []
+    origin = builder.values.index[-1:]
     for h in range(49):
-        x, _, _, valid = builder.rows(times[-1:], h, metadata=True)
-        pred, method, why = infer(hourly, x, explain=True)
-        stations.append(pd.DataFrame(dict(location_id=values.columns, issue=issue, h=h,
+        x, _, _, valid = builder.rows(origin, h, metadata=True)
+        pred, method, why = infer(hourly, x, explain=explain)
+        stations.append(pd.DataFrame(dict(location_id=builder.values.columns, issue=issue, h=h,
                                           time_utc=valid[0], pm25=pred, method=method, reasons=why,
                                           **provenance(x, method, hourly))))
-    for day in range(3, 8):
-        x, _, _, valid = builder.rows(times[-1:], day, True, metadata=True)
-        bundle = load(f"day{day}")
-        pred, method, _ = infer(bundle, x)
-        daily.append(pd.DataFrame(dict(location_id=values.columns, issue=issue, day=day,
-                                       time_utc=valid[0], pm25=pred, method=method,
-                                       category=np.where(np.isfinite(pred), categories(pred), np.nan),
-                                       **provenance(x, method, bundle))))
-    station_output = pd.concat(stations, ignore_index=True)
-    series = station_output.pivot(index="time_utc", columns="location_id", values="pm25")
-    mapping = load("mapping")
+    return pd.concat(stations, ignore_index=True)
+
+
+def spatial_grid(issue, stations, geography, weather, mapping):
+    series = stations.pivot(index="time_utc", columns="location_id", values="pm25")
     target = geography[geography.index < 0]
     w = pd.DataFrame(index=series.index, columns=["temp", "rh", "wind_speed", "blh"], dtype=float)
     if weather is not None:
-        joined = asof_runs(weather, pd.DatetimeIndex([issue]*len(series)), series.index)
+        joined = asof_runs(weather, pd.DatetimeIndex([issue] * len(series)), series.index)
         if "center" in joined:
             w.loc[:, :] = joined["center"][w.columns].values
-    features = spatial_frame(series, geography.loc[mapping["sources"]], target, w)
+    sources = geography.loc[mapping["sources"]]
+    features = spatial_frame(series, sources, target, w)
     grid = features[["location_id", "support", "reliable"]].copy()
     grid["time_utc"] = series.index.repeat(len(target))
     grid["pm25"] = estimate(features, mapping["model"])
+    return grid
+
+
+def hourly_grid(issue, observations, geography, weather=None, cams=None, *, hourly, mapping):
+    """Почасовой прогноз для сервиса. Суточные модели и кластеры не нужны карте."""
+    issue, builder = make_builder(issue, observations, geography, weather, cams)
+    stations = station_hours(issue, builder, hourly, explain=False)
+    return stations, spatial_grid(issue, stations, geography, weather, mapping)
+
+
+def batch(issue, observations, geography, weather, cams=None):
+    issue, builder = make_builder(issue, observations, geography, weather, cams)
+    station_output = station_hours(issue, builder, load("hourly"), explain=True)
+    daily = []
+    for day in range(3, 8):
+        x, _, _, valid = builder.rows(builder.values.index[-1:], day, True, metadata=True)
+        bundle = load(f"day{day}")
+        pred, method, _ = infer(bundle, x)
+        daily.append(pd.DataFrame(dict(location_id=builder.values.columns, issue=issue, day=day,
+                                       time_utc=valid[0], pm25=pred, method=method,
+                                       category=np.where(np.isfinite(pred), categories(pred), np.nan),
+                                       **provenance(x, method, bundle))))
+    grid = spatial_grid(issue, station_output, geography, weather, load("mapping"))
     grid["cluster"] = grid.location_id.map(load("clusters")["labels"])
     return station_output, pd.concat(daily, ignore_index=True), grid

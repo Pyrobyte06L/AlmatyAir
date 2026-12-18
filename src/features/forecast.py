@@ -62,9 +62,9 @@ def time_features(valid):
                 holiday=[day in calendar(day.year) for day in dates], heating=heating)
 
 
-def load_runs(kind="weather"):
+def load_runs(kind="weather", path=None):
     directory = c.PROCESSED_DIR / f"{kind}_runs"
-    paths = sorted(directory.glob("*.parquet"))
+    paths = [path] if path is not None else sorted(directory.glob("*.parquet"))
     if not paths:
         return None
     df = pd.read_parquet(paths, columns=["point_id", "time_utc", "init_at", "available_at",

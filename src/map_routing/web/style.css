@@ -93,3 +93,5 @@ button:disabled { opacity: .5; cursor: default; }
 #distance-hint { margin-top: 6px; color: var(--muted); font-size: 12px; }
 .comparison.reference { border-left-color: #737d88; background: #f2f4f5; }
 #distance-fields[hidden], #distance-value[hidden] { display: none; }
+
+#departure-field { margin-top: 12px; }

@@ -61,6 +61,10 @@
           <div><label for="max-laps">Lap limit</label>
             <select id="max-laps"><option value="1">1 lap</option><option value="2">Up to 2 laps</option><option value="3" selected>Up to 3 laps</option></select></div>
         </div>
+        <div id="departure-field">
+          <label for="departure-hour">Departure hour <span>Almaty time</span></label>
+          <select id="departure-hour" disabled></select>
+        </div>
         <div class="route-fields">
           <div><label for="speed">Speed <span>km/h</span></label>
             <input type="number" id="speed" required min="1" max="50" step="0.1" value="4.5"></div>

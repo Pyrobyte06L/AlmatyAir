@@ -21,6 +21,7 @@ let mode = "point-to-point";
 let picking = "a";
 let airLayer, streetLayer, casingLayer, labels, extent, routes;
 let profiles = [];
+let activeRelease;
 let streetRequestsEnabled = false;
 let mapRequest = 0;
 let streetRequest = 0;
@@ -30,7 +31,9 @@ async function api(path, options) {
   const response = await fetch(path, options);
   const body = await response.json();
   if (!response.ok) {
-    throw new Error(typeof body.detail === "string" ? body.detail : "Check the input and try again.");
+    const error = new Error(typeof body.detail === "string" ? body.detail : "Check the input and try again.");
+    error.status = response.status;
+    throw error;
   }
   return body;
 }
@@ -41,10 +44,17 @@ function status(message, error = false) {
 }
 
 function departure() {
-  return new Date(Date.parse(get("hour").value) + Number(get("minute").value) * 60_000);
+  return new Date(Date.parse(get("departure-hour").value) + Number(get("minute").value) * 60_000);
+}
+
+function minimumMinute() {
+  if (!activeRelease?.earliest_start || !get("departure-hour").value) return 0;
+  return Math.max(0, Math.ceil((Date.parse(activeRelease.earliest_start) -
+    Date.parse(get("departure-hour").value)) / 60_000));
 }
 
 function updateDeparture() {
+  get("minute").min = minimumMinute();
   const time = departure();
   get("departure").textContent = Number.isNaN(+time) ? "" : `Departs ${hours.format(time)} · Almaty time`;
   const enoughPoints = points.a && (mode === "loop" || points.b);
@@ -86,7 +96,8 @@ function airStyle({properties: {pm25, coverage}}) {
 async function loadHour(value) {
   const request = ++mapRequest;
   try {
-    const data = await api("/map?time_utc=" + encodeURIComponent(value));
+    const query = new URLSearchParams({time_utc: value, run_id: activeRelease.run_id});
+    const data = await api("/map?" + query);
     if (request !== mapRequest) return;
     if (airLayer) airLayer.remove();
     airLayer = L.geoJSON(data, {
@@ -99,7 +110,9 @@ async function loadHour(value) {
     });
     if (get("show-air").checked) airLayer.addTo(map);
   } catch (error) {
-    if (request === mapRequest) get("release-type").textContent = error.message;
+    if (request !== mapRequest) return;
+    if (error.status === 409) await refreshRelease();
+    else get("release-type").textContent = error.message;
   }
 }
 
@@ -223,9 +236,14 @@ for (const button of document.querySelectorAll("[data-mode]")) {
   });
 }
 
-get("hour").addEventListener("change", () => {
+get("hour").addEventListener("change", () => loadHour(get("hour").value));
+get("departure-hour").addEventListener("change", () => {
+  get("minute").value = minimumMinute();
   selectionChanged();
-  loadHour(get("hour").value);
+  if (get("hour").value !== get("departure-hour").value) {
+    get("hour").value = get("departure-hour").value;
+    loadHour(get("hour").value);
+  }
 });
 for (const key of ["a", "b"]) {
   get("choose-" + key).addEventListener("click", () => {
@@ -411,7 +429,7 @@ get("build").addEventListener("click", async () => {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         start: points.a, profile, speed_kmh: Number(get("speed").value),
-        departure_utc: departure().toISOString(), ...options,
+        departure_utc: departure().toISOString(), run_id: activeRelease.run_id, ...options,
       }),
     });
     if (request !== routeRequest) return;
@@ -426,32 +444,69 @@ get("build").addEventListener("click", async () => {
     if (!loop) bounds.extend(pins.b.getLatLng());
     map.fitBounds(bounds, {padding: [36, 36], maxZoom: 16});
   } catch (error) {
-    if (request === routeRequest) status(error.message, true);
+    if (request !== routeRequest) return;
+    if (error.status === 409) await refreshRelease();
+    else status(error.message, true);
   } finally {
     if (request === routeRequest) updateDeparture();
   }
 });
 
+async function refreshRelease() {
+  clearRoutes();
+  try {
+    await configureRelease(await api("/health"));
+    await loadHour(get("hour").value);
+    status("The forecast was updated. Choose the departure time and try again.");
+  } catch (error) {
+    status(error.message, true);
+  }
+}
+
+async function configureRelease(release) {
+  activeRelease = release;
+  if (release.kind === "forecast") {
+    const headline = release.forecast_mode === "replay" ? "Forecast replay" : "Forecast";
+    const model = release.model_source === "local_e3" ? "local LightGBM E3"
+      : release.methods ? release.methods.replaceAll(",", " / ") : "Team model";
+    const stamp = release.forecast_mode === "live" ? release.published_at : release.issue;
+    const date = hours.format(new Date(stamp));
+    const label = release.forecast_mode === "live" ? "Updated" : "Issue";
+    get("release-type").textContent = `${headline} · ${model} · ${label} ${date}`;
+  } else {
+    get("release-type").textContent = "Historical observations · AirGradient and IDW";
+  }
+
+  const hour = get("hour");
+  const start = get("departure-hour");
+  hour.replaceChildren(...release.hours.map(value => new Option(hours.format(new Date(value)), value)));
+  start.replaceChildren(...release.departure_hours.map(value => new Option(hours.format(new Date(value)), value)));
+  start.disabled = release.departure_hours.length === 0;
+  if (release.kind !== "forecast" && release.departure_hours.length > 1) {
+    start.selectedIndex = release.departure_hours.length - 2;
+  }
+  hour.value = start.value || release.hours[0];
+  hour.disabled = release.hours.length < 2;
+  get("minute").value = minimumMinute();
+  get("minute").disabled = start.disabled;
+  profiles = release.profiles;
+  for (const button of document.querySelectorAll("[data-profile]")) {
+    button.disabled = !profiles.includes(button.dataset.profile);
+  }
+  if (!profiles.includes(profile) && profiles.length) {
+    document.querySelector(`[data-profile="${profiles[0]}"]`).click();
+  }
+  if (!profiles.length) status("The local street graph is unavailable.");
+  else if (start.disabled) status("The forecast horizon has expired. Publish a fresh forecast to plan a route.");
+  updateDeparture();
+}
+
 async function start() {
   try {
     const release = await api("/health");
-    get("release-type").textContent = release.kind === "forecast"
-      ? `Forecast issued ${hours.format(new Date(release.issue))}`
-      : "Historical observations · AirGradient and IDW";
-    for (const hour of release.hours) get("hour").add(new Option(hours.format(new Date(hour)), hour));
-    get("hour").value = release.hours[Math.max(0, release.hours.length - 2)];
-    get("hour").disabled = release.hours.length < 2;
-    profiles = release.profiles;
-    for (const button of document.querySelectorAll("[data-profile]")) {
-      button.disabled = !profiles.includes(button.dataset.profile);
-    }
-    if (!profiles.includes(profile) && profiles.length) {
-      document.querySelector(`[data-profile="${profiles[0]}"]`).click();
-    }
-    if (!profiles.length) status("The local street graph is unavailable.");
+    await configureRelease(release);
     map.fitBounds(release.map_bounds, {padding: [16, 16], maxZoom: 12, animate: false});
     streetRequestsEnabled = true;
-    updateDeparture();
     await Promise.all([loadHour(get("hour").value), loadStreets()]);
   } catch (error) {
     get("release-type").textContent = error.message;

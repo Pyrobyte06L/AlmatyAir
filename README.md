@@ -90,20 +90,19 @@ via OSMnx and Geofabrik. OSM features describe the extract date, not historical 
 
 ## Local map, A-to-B comparison and loops
 
-Run from the repository root with the project environment. Prepare one release
-from the team's observed table, or use `data/processed/sensor_hourly.parquet`
-from a local collection. Values come from AirGradient and the existing IDW
-interpolation on a 500 m grid.
+Run from the repository root with the project environment. Prepare the street
+data once. Create an active release by following
+[Publish a forecast for the map](#publish-a-forecast-for-the-map), then start
+FastAPI. An existing release is available as soon as the server starts.
 
 ```sh
-python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hours 6
 python -m src.map_routing.streets --bbox 76.825 43.185 77.03 43.318
 python -m src.map_routing.basemap --bbox 76.825 43.185 77.03 43.318
 python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
 ```
 
-Open [the local map](http://127.0.0.1:8088). Choose a map hour, a departure
-minute and a travel profile. Click A and B inside the marked routing area and
+Open [the local map](http://127.0.0.1:8088). Choose a departure hour and minute
+and a travel profile. Click A and B inside the marked routing area and
 select **Compare routes**. Route distance starts and ends at the snapped points,
 within 100 m of each click. The shortest route is the reference. The algorithm
 tests alternative paths within a 25% detour and only shows a lower-exposure
@@ -134,9 +133,14 @@ uses its 500 m cell and the map hour at the actual time of traversal. A portion
 crossing an hour boundary uses both hours. The figure is a concentration-time
 measure. The search tests a limited set of candidates.
 
-For the archived demo, use `observed --hour 2026-12-15T01:00Z --hours 6` if those
-hours exist in your table. The map shows the same hours for actual archived
-measurements. Major roads are visible at city scale. Residential streets and
+For the archived demo, run the following command if those hours exist in your
+AirGradient table. It replaces the active release with six historical IDW layers.
+
+```sh
+python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hour 2026-12-15T01:00Z --hours 6
+```
+
+Major roads are visible at city scale. Residential streets and
 paths appear as you zoom in, and widths increase with zoom. The basemap
 includes roads that prohibit pedestrians or bicycles. Access restrictions
 apply in the corresponding routing graphs. The **Routing area** button zooms to the street
@@ -149,15 +153,57 @@ The map uses the cached street geometry and local Leaflet assets.
 Street data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 [Leaflet](https://leafletjs.com/) is distributed with its license in the vendor directory.
 
-To display a forecast, save the third output of `inference.batch()` as
-Parquet and publish it against the corresponding geography table.
+### Publish a forecast for the map
+
+Keep the team's delivery in `artifacts-from-teammate/`. Import the trusted
+hourly and mapping bundles into the project's existing `artifacts/` directory.
+The importer also prepares `data/processed/geography.parquet`. If the delivery
+has no geography table, it recovers the E6 station features from the validation
+cache and adds the local 500 m grid for IDW. The original delivery, including
+reports, daily models, and training caches, can stay in place.
 
 ```sh
-python -m src.map_routing.release forecast --grid data/processed/grid_forecast.parquet --geography data/processed/geography.parquet --issue 2026-12-15T06:00Z
+python -m src.map_routing.forecast import-team artifacts-from-teammate
 ```
 
-The server reads one fixed release and two cached street graphs from
-`data/processed/map_routing/`. Restart it after preparing replacement files.
+Refresh the last completed AirGradient hours before publishing. For E6,
+capture an available ECMWF IFS run or supply a weather Parquet file in the
+`models` format. The following example uses the run available for the local
+demo on 18 December 2026. Use a recent run for subsequent releases.
+
+```sh
+python -m src.map_routing.observations --hours 24
+python -m src.map_routing.forecast weather --run 2026-12-18T00:00Z
+python -m src.map_routing.forecast publish --weather data/processed/map_routing/ifs_2026121800.parquet
+```
+
+The command uses the hourly part of `src.models.inference`, including the
+team spatial interpolation, and atomically publishes horizons 0–48.
+Without eligible forecast weather, the team bundle falls back to E3. The map
+shows the variants actually used. You can browse the map hour independently
+of the departure hour and minute. Live routing accepts future times within
+the active release. Add `--next-hour` to start the release at the next whole UTC
+hour using data already available, or `--issue` for a labelled historical replay.
+Publication is currently run by command.
+
+For a local demo without the team bundle, train and publish the separate E3
+reserve model on the local network archive. Its weights are kept apart from
+the team weights. It uses the E3 features and model parameters from `models`.
+
+```sh
+python -m src.map_routing.forecast train-e3
+python -m src.map_routing.observations --hours 24
+python -m src.map_routing.forecast publish --demo-e3
+```
+
+To publish an existing grid already exported by `inference.batch()`, use
+`python -m src.map_routing.release forecast --grid data/processed/grid_forecast.parquet
+--geography data/processed/geography.parquet --issue 2026-12-15T06:00Z`.
+
+The server reads the active release and cached street graphs from
+`data/processed/map_routing/`. A new release is picked up without restarting.
+Map and route requests carry the release ID so an update cannot silently mix
+two forecasts. Restart the server after replacing the street graphs.
 `GET /health` lists the release and available hours. `GET /map` returns
 GeoJSON for the selected UTC hour, and `POST /route` returns a GeoJSON line
 with distance, duration and snapping offsets. `POST /route/compare` adds a

@@ -1,6 +1,7 @@
-"""Локальное демо карты и базовой маршрутизации."""
+"""Карта выпусков PM2.5 и расчёт маршрутов."""
 
 import json
+from dataclasses import dataclass
 from functools import lru_cache
 from math import isfinite
 from pathlib import Path
@@ -19,7 +20,7 @@ from src.map_routing.basemap import BASEMAP, Basemap
 from src.map_routing.distance import DistanceLimit
 from src.map_routing.exposure import Exposure
 from src.map_routing.loops import plan_loop
-from src.map_routing.release import DIRECTORY, RELEASE, TO_METRES, TO_WGS84, utc_hour
+from src.map_routing.release import DIRECTORY, HOUR, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
 from src.map_routing.streets import PROFILES
 
@@ -50,6 +51,7 @@ class DistanceInput(BaseModel):
 
 class ComparisonInput(RouteInput):
     departure_utc: AwareDatetime
+    run_id: str | None = None
     distance: DistanceInput | None = None
 
 
@@ -58,16 +60,55 @@ class LoopInput(BaseModel):
     profile: Literal["walk", "run", "bike"] = "walk"
     speed_kmh: float | None = Field(default=None, ge=1, le=50)
     departure_utc: AwareDatetime
+    run_id: str | None = None
     distance_km: float = Field(ge=0.3, le=50)
     max_laps: int = Field(default=3, ge=1, le=3)
 
 
-@lru_cache(maxsize=1)
-def release():
+class ReleaseChanged(RuntimeError):
+    pass
+
+
+@dataclass(eq=False)
+class MapRelease:
+    frame: pd.DataFrame
+
+
+def release_version():
+    stamp = RELEASE.stat()
+    return stamp.st_ino, stamp.st_mtime_ns, stamp.st_size
+
+
+@lru_cache(maxsize=2)
+def release(version):
+    # Parquet публикуется атомарной заменой, поток читает целый выпуск.
+    frame = pd.read_parquet(RELEASE)
+    if release_version() != version:
+        raise ReleaseChanged
+    return MapRelease(frame)
+
+
+def snapshot(requested_run=None):
     try:
-        return pd.read_parquet(RELEASE)
+        for _ in range(3):
+            version = release_version()
+            try:
+                current = release(version)
+            except ReleaseChanged:
+                continue
+            if requested_run is not None and current.frame.run_id.iloc[0] != requested_run:
+                raise HTTPException(409, "A new map release is available. Choose the departure time again.")
+            return current
     except FileNotFoundError as exc:
         raise HTTPException(503, "Map release unavailable. Prepare a release first.") from exc
+    raise HTTPException(503, "Changing map release. Try again in a moment.")
+
+
+def earliest_start(metadata, now=None):
+    if metadata.get("forecast_mode") != "live":
+        return None
+    now = pd.Timestamp.now(tz="UTC") if now is None else now
+    return max(now, pd.Timestamp(metadata["published_at"])).ceil("min")
 
 
 def router(mode):
@@ -86,9 +127,16 @@ def load_router(mode):
 
 @app.get("/health")
 def health():
-    data = release()
+    data = snapshot().frame
     first = data.iloc[0]
     south, west, north, east = config.ALMATY_BBOX
+    earliest = earliest_start(first)
+    visible_hours = data.time_utc.drop_duplicates()
+    departure_hours = visible_hours if earliest is None else visible_hours[visible_hours + HOUR > earliest]
+    metadata = {key: first.get(key) for key in (
+        "forecast_mode", "model", "model_source", "methods", "published_at",
+        "latest_observation", "geography_source",
+    )}
     return {
         "status": "ok",
         "map_bounds": [[south, west], [north, east]],
@@ -96,24 +144,28 @@ def health():
         "grid_id": first.grid_id,
         "kind": first.kind,
         "issue": first.issue.isoformat(),
-        "hours": [t.isoformat() for t in data.time_utc.drop_duplicates()],
+        "hours": [t.isoformat() for t in visible_hours],
+        "departure_hours": [t.isoformat() for t in departure_hours],
+        "earliest_start": earliest.isoformat() if earliest is not None else None,
+        "valid_until": (visible_hours.max() + HOUR).isoformat(),
+        **metadata,
         "profiles": [p for p, mode in PROFILES.items() if (DIRECTORY / f"{mode}.graphml").exists()],
     }
 
 
 @app.get("/map")
-def map_layer(time_utc: str | None = None):
-    data = release()
+def map_layer(time_utc: str | None = None, run_id: str | None = None):
+    current = snapshot(run_id)
     try:
-        hour = utc_hour(time_utc) if time_utc else data.time_utc.iloc[0]
+        hour = utc_hour(time_utc) if time_utc else current.frame.time_utc.iloc[0]
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return map_at(hour)
+    return map_at(hour, current)
 
 
 @lru_cache(maxsize=4)
-def map_at(hour):
-    data = release()
+def map_at(hour, current):
+    data = current.frame
     frame = data[data.time_utc.eq(hour)]
     if frame.empty:
         raise HTTPException(404, "This hour is outside the active release.")
@@ -187,40 +239,47 @@ def streets_at(detail, area):
     return result
 
 
-@lru_cache(maxsize=2)
-def estimator(mode):
-    return Exposure(router(mode), release())
+@lru_cache(maxsize=4)
+def estimator(mode, current):
+    return Exposure(router(mode), current.frame)
+
+
+def route_context(request):
+    departure = pd.Timestamp(request.departure_utc).tz_convert("UTC")
+    current = snapshot(request.run_id)
+    first = current.frame.iloc[0]
+    earliest = earliest_start(first)
+    if earliest is not None and departure < earliest:
+        raise HTTPException(422, "The departure time has passed. Select a later time.")
+    source = estimator(PROFILES[request.profile], current)
+    if departure.floor("h") not in source.hours:
+        raise HTTPException(422, "Choose a departure hour from the active map release.")
+    return departure, source, first.run_id
 
 
 @app.post("/route/loop")
 def loop(request: LoopInput):
-    departure = pd.Timestamp(request.departure_utc).tz_convert("UTC")
-    source = estimator(PROFILES[request.profile])
-    if departure.floor("h") not in source.hours:
-        raise HTTPException(422, "Choose a departure hour from the active map release.")
+    departure, source, run_id = route_context(request)
     speed = request.speed_kmh if request.speed_kmh is not None else SPEED_KMH[request.profile]
     try:
         result = plan_loop(source, request.start.coordinates, request.distance_km * 1000,
                            request.max_laps, departure, speed)
     except RouteError as exc:
         raise HTTPException(422, str(exc)) from exc
-    result["run_id"] = release().run_id.iloc[0]
+    result["run_id"] = run_id
     return result
 
 
 @app.post("/route/compare")
 def compare(request: ComparisonInput):
-    departure = pd.Timestamp(request.departure_utc).tz_convert("UTC")
-    source = estimator(PROFILES[request.profile])
-    if departure.floor("h") not in source.hours:
-        raise HTTPException(422, "Choose a departure hour from the active map release.")
+    departure, source, run_id = route_context(request)
     speed = request.speed_kmh if request.speed_kmh is not None else SPEED_KMH[request.profile]
     try:
         distance = DistanceLimit(request.distance.mode, request.distance.km * 1000) if request.distance else None
         result = source.compare(request.start.coordinates, request.end.coordinates, departure, speed, distance)
     except RouteError as exc:
         raise HTTPException(422, str(exc)) from exc
-    result["run_id"] = release().run_id.iloc[0]
+    result["run_id"] = run_id
     return result
 
 

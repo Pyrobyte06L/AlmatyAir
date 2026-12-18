@@ -32,6 +32,12 @@ def utc_hour(value):
     return time
 
 
+def demo_cells():
+    south, west, north, east = config.ALMATY_BBOX
+    extent = gpd.GeoSeries([box(west, south, east, north)], crs=4326).to_crs(CRS).iloc[0]
+    return grid(extent)
+
+
 def observed_grid(observations, locations, hour=None, hours=1):
     if not 1 <= hours <= 49:
         raise ValueError("Expected 1–49 observation hours.")
@@ -53,9 +59,7 @@ def observed_grid(observations, locations, hour=None, hours=1):
         raise ValueError("No stations reported in the selected hours.")
     values = window.pivot(index="time_utc", columns="location_id", values="pm25")
     values = values.reindex(index=times, columns=sites.location_id)
-    south, west, north, east = config.ALMATY_BBOX
-    extent = gpd.GeoSeries([box(west, south, east, north)], crs=4326).to_crs(CRS).iloc[0]
-    cells = grid(extent)
+    cells = demo_cells()
     layers = interpolate(values.to_numpy(), distances(cells, sites))
     frames = [
         cells.assign(time_utc=t, support=layers["support"][i], reliable=layers["reliable"][i],
@@ -74,7 +78,7 @@ def forecast_grid(grid_path, geography_path):
     return result
 
 
-def save_release(frame, issue, kind, path=RELEASE):
+def save_release(frame, issue, kind, path=RELEASE, metadata=None):
     issue = utc_hour(issue)
     data = frame.copy()
     if data.empty or data.location_id.ge(0).any():
@@ -97,6 +101,8 @@ def save_release(frame, issue, kind, path=RELEASE):
     data = data.drop(columns="reliable").sort_values(["time_utc", "location_id"]).reset_index(drop=True)
     data["issue"] = issue
     data["kind"] = kind
+    for key, value in (metadata or {}).items():
+        data[key] = value
     data["grid_id"] = hashlib.sha256(pd.util.hash_pandas_object(signatures, index=False).values.tobytes()).hexdigest()[:16]
     data["run_id"] = hashlib.sha256(pd.util.hash_pandas_object(data, index=False).values.tobytes()).hexdigest()[:16]
     path.parent.mkdir(parents=True, exist_ok=True)
