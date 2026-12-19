@@ -11,7 +11,7 @@ from shapely import LineString
 
 from src.map_routing.basemap import Basemap, prepare
 from src.map_routing.exposure import Exposure
-from src.map_routing.loops import loop_shape, plan_loop
+from src.map_routing.loops import MAX_REUSED_SHARE, loop_shape, parallel_share, plan_loop
 from src.map_routing.release import HOUR, TO_WGS84
 from src.map_routing.routing import RouteError, Router, Traversal
 from src.map_routing.streets import permitted
@@ -113,3 +113,14 @@ class LoopTests(unittest.TestCase):
         selected = run()
         self.assertEqual(selected["exposure"], 100)
         self.assertEqual(selected["turns"], 5)
+
+class ParallelShareTests(unittest.TestCase):
+    # Туда по одной проезжей части, обратно по другой в 30 м: это не круг
+    def test_out_and_back_on_two_carriageways_is_rejected(self):
+        line = LineString([(0, 0), (0, 2400), (30, 2400), (30, 0), (0, 0)])
+        self.assertGreater(parallel_share(line), MAX_REUSED_SHARE)
+
+    # Обычный квадратный круг не идёт вдоль самого себя
+    def test_square_loop_has_no_parallel_parts(self):
+        line = LineString([(0, 0), (1250, 0), (1250, 1250), (0, 1250), (0, 0)])
+        self.assertEqual(parallel_share(line), 0)

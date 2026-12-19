@@ -7,7 +7,10 @@ from heapq import nsmallest
 from itertools import count
 from math import atan2, dist, hypot, pi, radians
 
-from shapely import LineString
+import numpy as np
+from scipy.spatial import cKDTree
+
+from shapely import LineString, get_coordinates, line_interpolate_point
 from shapely.ops import substring
 
 from src.map_routing.routing import RouteError, Traversal, distance_tree
@@ -18,7 +21,10 @@ SECTORS = 12
 EXPOSURE_TOLERANCE = 0.02
 TURN_ANGLE = radians(40)
 SHAPE_TOLERANCE_M = 8
-
+# Проверка «круга вдоль самого себя»: туда по одной проезжей части проспекта, обратно по другой
+PARALLEL_DISTANCE_M = 35   # участки ближе этого считаем одной и той же улицей
+PARALLEL_GAP_M = 120       # участки ближе этого по ходу маршрута — соседние (повороты), их не сравниваем
+SAMPLE_STEP_M = 10         # шаг точек вдоль круга
 
 @dataclass
 class LoopChoice:
@@ -85,6 +91,34 @@ def retraced_share(router, legs):
             last = max(last, finish)
     return max(0, 1 - unique / total)
 
+def lap_line(router, path):
+    # Собирает геометрию одного круга из кусков рёбер графа (координаты в метрах, UTM)
+    points = []
+    for leg in path:
+        section = substring(router.lines[leg.edge], leg.start, leg.end)
+        for point in section.coords:
+            if not points or point != points[-1]:
+                points.append(point)
+    return LineString(points)
+
+
+def parallel_share(line):
+    # Доля круга, которая идёт вдоль другой части того же круга.
+    # retraced_share ловит только повтор тех же рёбер, а эта функция ловит и соседние параллельные рёбра.
+    total = line.length
+    if total < 2 * PARALLEL_GAP_M:
+        return 0.0
+    offsets = np.arange(0, total, SAMPLE_STEP_M)
+    xy = get_coordinates(line_interpolate_point(line, offsets))
+    paired = 0
+    for i, neighbours in enumerate(cKDTree(xy).query_ball_point(xy, PARALLEL_DISTANCE_M)):
+        gaps = np.abs(offsets[neighbours] - offsets[i])
+        gaps = np.minimum(gaps, total - gaps)  # круг замкнут: расстояние по ходу берём кратчайшее
+        if (gaps > PARALLEL_GAP_M).any():
+            paired += 1
+    # Каждый повтор находится дважды (туда и обратно), делим пополам,
+    # чтобы доля была сравнима с MAX_REUSED_SHARE из retraced_share
+    return paired / len(offsets) / 2
 
 def nearby_loops(router, start, distance, max_laps, out, home, seen):
     buckets = defaultdict(list)
@@ -121,6 +155,9 @@ def nearby_loops(router, start, distance, max_laps, out, home, seen):
             if abs(lap_length * laps - distance) > distance * TOLERANCE + 1e-6:
                 continue
             retraced = retraced_share(router, path)
+            if retraced <= MAX_REUSED_SHARE:
+                # Дорогую геометрическую проверку делаем только для тех, кто прошёл быструю
+                retraced = max(retraced, parallel_share(lap_line(router, path)))
             if retraced <= MAX_REUSED_SHARE:
                 yield laps, path, retraced
 
