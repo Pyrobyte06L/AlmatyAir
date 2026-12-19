@@ -115,3 +115,189 @@ SHAP values explain model output, not physical causes.
 Sources: OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF/Copernicus
 ERA5 and CAMS, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 via OSMnx and Geofabrik. OSM features describe the extract date, not historical road changes.
+
+## Local map, A-to-B comparison and loops
+
+Run from the repository root with the project environment. Prepare the street
+data once. Create an active release by following
+[Publish a forecast for the map](#publish-a-forecast-for-the-map), then start
+FastAPI. An existing release is available as soon as the server starts.
+
+```sh
+python -m src.map_routing.streets --bbox 76.825 43.185 77.03 43.318
+python -m src.map_routing.basemap --bbox 76.825 43.185 77.03 43.318
+python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
+```
+
+Open [the local map](http://127.0.0.1:8088). Choose a departure hour and minute
+and a travel profile. Click A and B inside the marked routing area and
+select **Compare routes**. Route distance starts and ends at the snapped points,
+within 100 m of each click. The shortest route is the reference. The algorithm
+tests alternative paths within a 25% detour and only shows a lower-exposure
+route if the estimated reduction is at least 1% with reliable coverage along
+both routes.
+
+For A → B, select **At most** for a strict upper limit or **Around (±10%)** for
+a distance interval. The server returns the lowest estimated PM2.5 exposure
+among eligible candidates with reliable data. The 25% automatic detour rule
+only applies when the distance mode is **Automatic**. If the shortest path
+exceeds the upper bound, the app shows the minimum distance. If a longer
+route is needed and the search finds no candidate in the interval, the app
+reports that separately. It never selects a route outside the requested range.
+
+Select **Loop** to use just the start point and a total distance from 0.3 to
+50 km. Set the maximum lap count to 1, 2 or 3. The planner tests routes within
+±10% of the target and chooses the lowest estimated PM2.5 exposure among
+candidates with reliable coverage as the reference. Within 2% of that minimum,
+the planner prefers fewer significant turns over the whole trip and longer
+stretches between turns. Each lap follows the same streets and uses
+its own traversal times. The search discards layouts with more than 25%
+repeated distance within a lap. If only partial reliable coverage is available, the
+app labels that limitation. If the search finds no loop within tolerance, it
+reports that result without changing the requested distance.
+
+Exposure is the sum of PM2.5 × minutes along the path (µg·min/m³). Each portion
+uses its 500 m cell and the map hour at the actual time of traversal. A portion
+crossing an hour boundary uses both hours. The figure is a concentration-time
+measure. The search tests a limited set of candidates.
+
+For the archived demo, run the following command if those hours exist in your
+AirGradient table. It replaces the active release with six historical IDW layers.
+
+```sh
+python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hour 2026-12-15T01:00Z --hours 6
+```
+
+Major roads are visible at city scale. Residential streets and
+paths appear as you zoom in, and widths increase with zoom. The basemap
+includes roads that prohibit pedestrians or bicycles. Access restrictions
+apply in the corresponding routing graphs. The **Routing area** button zooms to the street
+network. You can also hide the PM2.5 layer.
+
+With a local, unfiltered OSM XML extract, append `--osm PATH.osm` to both
+the routing and basemap preparation commands. For a Geofabrik Kazakhstan PBF, use `osmium extract` with the same
+bounding box and convert the clipped extract to XML with `osmium cat`.
+The map uses the cached street geometry and local Leaflet assets.
+Street data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+[Leaflet](https://leafletjs.com/) is distributed with its license in the vendor directory.
+
+### Best time to walk
+
+Select **Find the best time** in the route planner, configure an A-to-B trip or a
+loop, and choose **Today** or **Tomorrow**. The planner ranks up to three
+route and departure pairs by estimated exposure, allows at least one hour
+between trips and requires reliable coverage along each trip. The default
+hours are 07:00–22:00 Almaty time. Enable **Include overnight** to use the
+full selected calendar day. The first recommendation is drawn immediately.
+
+`POST /route/best-time` takes `day`, `include_overnight`, optional `run_id` and
+a `route` object with `type` (`point-to-point` or `loop`) and the same route
+settings as the manual planner. It returns departure and arrival times, route
+GeoJSON and the forecast methods. E3 is labelled when present. If today's
+remaining time is too short, the interface offers to try tomorrow.
+
+### Publish a forecast for the map
+
+Keep the team's delivery in `artifacts-from-teammate/`. Import the trusted
+hourly and mapping bundles into the project's existing `artifacts/` directory.
+The importer also prepares `data/processed/geography.parquet`. If the delivery
+has no geography table, it recovers the E6 station features from the validation
+cache and adds the local 500 m grid for IDW. The original delivery, including
+reports, daily models, and training caches, can stay in place.
+
+```sh
+python -m src.map_routing.forecast import-team artifacts-from-teammate
+```
+
+Refresh the last completed AirGradient hours before publishing. For E6,
+capture an available ECMWF IFS run or supply a weather Parquet file in the
+`models` format. The following example uses the run available for the local
+demo on 18 December 2026. Use a recent run for subsequent releases.
+
+```sh
+python -m src.map_routing.observations --hours 24
+python -m src.map_routing.forecast weather --run 2026-12-18T00:00Z
+python -m src.map_routing.forecast publish --weather data/processed/map_routing/ifs_2026121800.parquet
+```
+
+The command uses the hourly part of `src.models.inference`, including the
+team spatial interpolation, and atomically publishes horizons 0–48.
+Without eligible forecast weather, the team bundle falls back to E3. The map
+shows the variants actually used. You can browse the map hour independently
+of the departure hour and minute. Live routing accepts future times within
+the active release. Add `--next-hour` to start the release at the next whole UTC
+hour using data already available, or `--issue` for a labelled historical replay.
+
+### Hourly updates
+
+Run these commands from the repository root with the project environment and
+an OpenAQ key in `.env`. On Linux with a user systemd session, install the timer
+and start one initial update.
+
+```sh
+python -m src.map_routing.update --install-timer
+systemctl --user start almatyair-forecast.service
+systemctl --user list-timers almatyair-forecast.timer
+journalctl --user -u almatyair-forecast.service -n 40
+```
+
+The timer starts every hour on the hour while the user service manager is
+running. Each job refreshes a rolling 12-hour window from AirGradient, selects
+the newest complete ECMWF IFS run observed by the start hour plus 10 minutes and
+runs the existing model weights. It records a version in
+`data/processed/map_routing/releases/` and atomically replaces
+`release.parquet`. FastAPI reads the new version on its next request. A failed
+publication leaves the previous release active. A missing weather run allows
+E3, and a failed AirGradient request can reuse observations that pass the
+freshness check. The job writes its inputs and result to the systemd journal.
+Only one updater can run at a time. On systems without systemd, run or schedule
+`python -m src.map_routing.update` directly.
+
+### Historical forecast evaluation
+
+Open [Forecast evaluation](http://127.0.0.1:8088/evaluation.html) from the local
+map. Select a target hour in Almaty time, a forecast horizon from 1 to 48 hours
+and an area. The page generates two PNG maps for the same hour and uses a
+shared PM2.5 scale and coverage mask. The default example is 15 December 2026
+at 10:00 with a horizon of 22 hours and a close view of Zhandosov Street.
+
+The replay runs the existing team model and IDW in memory. Sensor hours must
+end by the forecast issue. The historical replay assumes the ECMWF cycle
+becomes available six hours after initialization and uses the existing
+issue-plus-ten-minute cutoff. Historical OpenAQ release times are unknown.
+The page displays the actual model used, including E3 when eligible weather
+is unavailable. Replays use a separate weather cache and never publish a live
+map release.
+
+For a local demo without the team bundle, train and publish the separate E3
+reserve model on the local network archive. Its weights are kept apart from
+the team weights. It uses the E3 features and model parameters from `models`.
+
+```sh
+python -m src.map_routing.forecast train-e3
+python -m src.map_routing.observations --hours 24
+python -m src.map_routing.forecast publish --demo-e3
+```
+
+To publish an existing grid already exported by `inference.batch()`, use
+`python -m src.map_routing.release forecast --grid data/processed/grid_forecast.parquet
+--geography data/processed/geography.parquet --issue 2026-12-15T06:00Z`.
+
+The server reads the active release and cached street graphs from
+`data/processed/map_routing/`. A new release is picked up without restarting.
+Map and route requests carry the release ID so an update cannot silently mix
+two forecasts. Restart the server after replacing the street graphs.
+`GET /health` lists the release and available hours. `GET /map` returns
+GeoJSON for the selected UTC hour, and `POST /route` returns a GeoJSON line
+with distance, duration and snapping offsets. `POST /route/compare` adds a
+timezone-aware `departure_utc` and returns the shortest reference, an optional
+lower-exposure route, coverage, time spent per hour and the estimated reduction. `POST /route/loop` takes
+`start`, `distance_km`, `max_laps`, the profile and the departure time. It
+returns a closed GeoJSON line, per-lap and total distance, exposure and coverage.
+
+For a constrained comparison, pass `"distance": {"mode": "max", "km": 10}`
+or `"distance": {"mode": "around", "km": 10}` in `POST /route/compare`.
+The backend returns `selected`, the applied bounds and the shortest reference.
+The frontend sends inputs and renders the returned GeoJSON. In the final
+service the updater will publish one hourly forecast snapshot for the city.
+The same routing backend will evaluate each request against that snapshot.
