@@ -1,0 +1,30 @@
+# Запуск AlmatyAir одной командой: docker compose up -d --build
+# web     — сайт на http://localhost:8088
+# updater — в начале каждого часа свежие измерения AirGradient + прогноз ECMWF → новый выпуск
+# Данные и модели не внутри образа: папки data/ и artifacts/ подключаются из папки проекта.
+# :z — метка SELinux (Fedora), на Windows и macOS ни на что не влияет.
+# user — файлы в data/ создаются от твоего пользователя, а не от root.
+services:
+  web:
+    build: .
+    image: almatyair
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    ports:
+      - "8088:8088"
+    env_file: .env
+    volumes:
+      - ./data:/app/data:z
+      - ./artifacts:/app/artifacts:z
+    restart: unless-stopped
+
+  updater:
+    image: almatyair
+    depends_on:
+      - web
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    env_file: .env
+    volumes:
+      - ./data:/app/data:z
+      - ./artifacts:/app/artifacts:z
+    command: ["python", "-m", "src.map_routing.update", "--loop"]
+    restart: unless-stopped

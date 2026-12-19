@@ -1,0 +1,11 @@
+# Данные, модели и ключи в образ не попадают: они подключаются при запуске
+.env
+data/
+artifacts/
+artifacts-from-teammate/
+.git/
+notebooks/
+reports/
+docs/
+tests/
+**/__pycache__/

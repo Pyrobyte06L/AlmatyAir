@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pandas as pd
 import requests
@@ -95,14 +96,36 @@ def install_timer():
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"], check=True)
 
+def run_forever():
+    # Режим для Docker вместо таймера systemd: обновление в начале каждого часа.
+    # Обновляем только в первые 10 минут часа, иначе свежие измерения не пройдут
+    # проверку на утечку будущего (они «доступны» только до начала часа + 10 минут).
+    # Ошибка одного обновления не останавливает цикл: остаётся активным прошлый выпуск.
+    while True:
+        now = utc_now()
+        if now - now.floor("h") <= ISSUE_DELAY:
+            try:
+                update()
+            except Exception:
+                LOG.exception("Forecast update failed. The previous release stays active.")
+        else:
+            LOG.info("Started mid-hour, waiting for the next hour")
+        now = utc_now()
+        wake = now.floor("h") + HOUR + pd.Timedelta(minutes=2)
+        LOG.info("Next update at %s", wake)
+        time.sleep(max(1.0, (wake - now).total_seconds()))
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--install-timer", action="store_true", help="Enable the hourly user systemd timer.")
+    parser.add_argument("--loop", action="store_true", help="Update at the start of every hour (Docker).")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.install_timer:
         install_timer()
+    elif args.loop:
+        run_forever()
     else:
         update()
 

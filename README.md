@@ -1,5 +1,29 @@
 # AlmatyAir
 
+## Quick start with Docker
+
+Works the same on Linux, Windows and macOS. You need Docker with Compose, this repository and the runtime archive from the team's Google Drive folder.
+
+1. Clone the repository and open its folder.
+2. Unpack the runtime archive in the project root: `tar -xzf almatyair_runtime_YYYY-MM-DD.tar.gz`. It creates `data/processed/` and `artifacts/*.joblib`.
+3. Copy `.env.example` to `.env` and add your OpenAQ API key.
+4. Run `docker compose up -d --build`. The first build takes 5–10 minutes.
+5. Open http://localhost:8088.
+
+`web` serves the map and the route planner. `updater` refreshes AirGradient observations and publishes a new forecast at the start of every hour. Logs: `docker compose logs -f updater`. Stop: `docker compose down`.
+
+On Linux, the containers write files as UID 1000. If `id -u` shows a different number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
+
+## Project layout
+
+| Where | What | Shared via |
+| --- | --- | --- |
+| `src/`, `tests/`, `docs/`, `reports/` | Code, tests, plan, metrics and figures | Git |
+| `data/processed/`, `artifacts/*.joblib` | Prepared tables, street graphs and trained models | Runtime archive in Google Drive |
+| `data/raw/`, `artifacts/training/`, `artifacts/mlflow/` | Raw API caches, training caches and MLflow runs | Not shared, rebuilt locally |
+
+Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The forecast used by the service is trained with `python -m src.models.forecast_final`, which writes `artifacts/hourly_final.joblib`.
+
 ## Optional time-of-day comparison
 
 The [standalone HTML report](reports/time_of_day.html) compares four hourly

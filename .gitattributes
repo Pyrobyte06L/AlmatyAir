@@ -1,0 +1,5 @@
+# Во всех текстовых файлах переносы строк LF, на любой ОС
+* text=auto eol=lf
+*.png binary
+*.joblib binary
+*.parquet binary
