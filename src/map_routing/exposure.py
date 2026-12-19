@@ -82,12 +82,15 @@ class Exposure:
                 previous = stop
 
     def score(self, legs, departure, speed_kmh):
+        return self.score_intervals(self.intervals(legs), sum(leg.length for leg in legs), departure, speed_kmh)
+
+    def score_intervals(self, intervals, length, departure, speed_kmh):
         start = departure.floor("h")
         seconds = (departure - start).total_seconds()
-        duration = sum(leg.length for leg in legs) * 3.6 / speed_kmh
+        duration = length * 3.6 / speed_kmh
         total = covered = reliable = 0.0
         by_hour = {}
-        for cell, metres in self.intervals(legs):
+        for cell, metres in intervals:
             remaining = metres * 3.6 / speed_kmh
             while remaining > 1e-8:
                 hour_index = floor(seconds / 3600)

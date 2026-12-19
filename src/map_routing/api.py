@@ -6,7 +6,7 @@ from functools import lru_cache
 from math import isfinite
 from pathlib import Path
 from threading import Lock
-from typing import Literal
+from typing import Annotated, Literal
 
 import geopandas as gpd
 import osmnx as ox
@@ -17,6 +17,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from src import config
 from src.map_routing.basemap import BASEMAP, Basemap
+from src.map_routing.best_time import find_options, search_day
 from src.map_routing.distance import DistanceLimit
 from src.map_routing.exposure import Exposure
 from src.map_routing.loops import plan_loop
@@ -37,11 +38,14 @@ class PointInput(BaseModel):
         return self.lon, self.lat
 
 
-class RouteInput(BaseModel):
+class RouteStart(BaseModel):
     start: PointInput
-    end: PointInput
     profile: Literal["walk", "run", "bike"] = "walk"
     speed_kmh: float | None = Field(default=None, ge=1, le=50)
+
+
+class RouteInput(RouteStart):
+    end: PointInput
 
 
 class DistanceInput(BaseModel):
@@ -55,14 +59,30 @@ class ComparisonInput(RouteInput):
     distance: DistanceInput | None = None
 
 
-class LoopInput(BaseModel):
-    start: PointInput
-    profile: Literal["walk", "run", "bike"] = "walk"
-    speed_kmh: float | None = Field(default=None, ge=1, le=50)
-    departure_utc: AwareDatetime
-    run_id: str | None = None
+class LoopRoute(RouteStart):
     distance_km: float = Field(ge=0.3, le=50)
     max_laps: int = Field(default=3, ge=1, le=3)
+
+
+class LoopInput(LoopRoute):
+    departure_utc: AwareDatetime
+    run_id: str | None = None
+
+
+class ScheduledLoop(LoopRoute):
+    type: Literal["loop"]
+
+
+class ScheduledComparison(RouteInput):
+    type: Literal["point-to-point"]
+    distance: DistanceInput | None = None
+
+
+class BestTimeInput(BaseModel):
+    day: Literal["today", "tomorrow"] = "today"
+    include_overnight: bool = False
+    run_id: str | None = None
+    route: Annotated[ScheduledLoop | ScheduledComparison, Field(discriminator="type")]
 
 
 class ReleaseChanged(RuntimeError):
@@ -242,6 +262,49 @@ def streets_at(detail, area):
 @lru_cache(maxsize=4)
 def estimator(mode, current):
     return Exposure(router(mode), current.frame)
+
+
+@app.post("/route/best-time")
+def best_time(request: BestTimeInput):
+    current = snapshot(request.run_id)
+    frame = current.frame
+    first = frame.iloc[0]
+    now = pd.Timestamp.now(tz="UTC")
+    earliest = earliest_start(first, now)
+    forecast_end = frame.time_utc.max() + HOUR
+    if first.kind != "forecast" or earliest is None or forecast_end <= now:
+        raise HTTPException(503, "A current live forecast is required.")
+    lower, upper = search_day(now, earliest, request.day, request.include_overnight)
+    first_forecast = max(lower, frame.time_utc.min())
+    route = request.route
+    speed = route.speed_kmh if route.speed_kmh is not None else SPEED_KMH[route.profile]
+    if lower >= upper:
+        options, status = [], "too_late"
+    elif first_forecast >= min(upper, forecast_end):
+        options, status = [], "insufficient_forecast"
+    else:
+        lower = first_forecast
+        source = estimator(PROFILES[route.profile], current)
+        def clock():
+            return pd.Timestamp.now(tz="UTC")
+
+        try:
+            if isinstance(route, ScheduledLoop):
+                options, status = find_options(source, route.start.coordinates, None, speed,
+                                               lower, upper, forecast_end,
+                                               distance=route.distance_km * 1000, max_laps=route.max_laps, clock=clock)
+            else:
+                distance = DistanceLimit(route.distance.mode, route.distance.km * 1000) if route.distance else None
+                options, status = find_options(source, route.start.coordinates, route.end.coordinates, speed,
+                                               lower, upper, forecast_end, limit=distance, clock=clock)
+        except RouteError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    methods = (first.get("methods") or "").split(",")
+    return {"run_id": first.run_id, "day": request.day, "status": status, "options": options,
+            "methods": [method.strip() for method in methods if method.strip()],
+            "forecast_end_utc": forecast_end.isoformat(),
+            "partial_forecast": forecast_end < upper,
+            "suggested_day": "tomorrow" if request.day == "today" and status == "too_late" else None}
 
 
 def route_context(request):

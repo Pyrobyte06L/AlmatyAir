@@ -47,6 +47,11 @@ button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; gap: 8px; margin-top: 14px; }
 .actions button { border: 0; padding: 9px 12px; border-radius: 8px; font-weight: 700; font-size: 13px; min-height: 40px; }
 #build { flex: 1; background: var(--accent); color: #fff; }
+#departure-field, #best-time-fields, label[for="schedule-mode"] { margin-top: 12px; }
+.time-options.profiles { grid-template-columns: 1fr; margin-bottom: 0; }
+.time-options button, .try-tomorrow { padding: 8px 10px; }
+.time-options button { text-align: left; }
+.time-options small { display: block; margin-top: 2px; }
 .actions .muted { background: #edf2ef; }
 #status, #snap { font-size: 12px; line-height: 1.45; margin-top: 10px; color: var(--muted); }
 #status.error { color: #9d2c33; }

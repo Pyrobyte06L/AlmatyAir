@@ -14,6 +14,7 @@ const colors = [[10, "#2f8870"], [25, "#83a855"], [50, "#d7b344"], [100, "#d47b4
 const hours = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Almaty", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"
 });
+const bestTimeMode = () => get("schedule-mode").value === "best";
 const points = {};
 const pins = {};
 let profile = "walk";
@@ -61,8 +62,16 @@ function updateDeparture() {
   const distanceValid = mode === "loop"
     ? get("distance-target").checkValidity()
     : get("distance-mode").value === "auto" || get("route-distance").checkValidity();
+  const best = bestTimeMode();
+  get("departure-field").hidden = best;
+  get("departure-minute-field").hidden = best;
+  get("departure").hidden = best;
+  get("best-time-fields").hidden = !best;
+  get("build").textContent = best ? "Find best times" : mode === "loop" ? "Find loop" : "Compare routes";
+  const departureValid = best ? activeRelease?.forecast_mode === "live" :
+    get("minute").checkValidity() && !Number.isNaN(+time);
   get("build").disabled = !profiles.includes(profile) || !enoughPoints || !distanceValid ||
-    !get("speed").checkValidity() || !get("minute").checkValidity() || Number.isNaN(+time);
+    !get("speed").checkValidity() || !departureValid;
 }
 
 function pick(key) {
@@ -225,7 +234,6 @@ for (const button of document.querySelectorAll("[data-mode]")) {
     get("choose-b").hidden = loop;
     get("loop-fields").hidden = !loop;
     get("distance-fields").hidden = loop;
-    get("build").textContent = loop ? "Find loop" : "Compare routes";
     if (points.b && pins.b) {
       if (loop) pins.b.remove();
       else pins.b.addTo(map);
@@ -236,6 +244,9 @@ for (const button of document.querySelectorAll("[data-mode]")) {
   });
 }
 
+for (const id of ["schedule-mode", "route-day", "include-overnight"]) {
+  get(id).addEventListener("change", selectionChanged);
+}
 get("hour").addEventListener("change", () => loadHour(get("hour").value));
 get("departure-hour").addEventListener("change", () => {
   get("minute").value = minimumMinute();
@@ -338,6 +349,73 @@ function routeCard(kind, title, properties) {
   get("result").append(card);
 }
 
+function displayBestTimes(result) {
+  const panel = get("result");
+  panel.hidden = false;
+  if (result.status === "too_late") {
+    status(result.day === "today" ? "There is not enough time left today to finish this route." :
+      "This route does not fit within tomorrow’s allowed hours.");
+    if (result.suggested_day) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "point try-tomorrow";
+      button.textContent = "Try tomorrow";
+      button.addEventListener("click", () => {
+        get("route-day").value = "tomorrow";
+        get("build").click();
+      });
+      panel.append(button);
+    }
+    return;
+  }
+  if (!result.options.length) {
+    status(result.status === "insufficient_forecast" ? "The current forecast ends too early for this trip." :
+      "No route with reliable PM₂.₅ coverage throughout the trip was found.");
+    return;
+  }
+  const methods = result.methods.join(" / ");
+  const details = [methods ? methods + " forecast" : "Forecast", "Almaty time"];
+  if (result.methods.includes("E3")) details.push("E3 fallback");
+  if (result.partial_forecast) details.push("Forecast through " + hours.format(new Date(result.forecast_end_utc)));
+  status(details.join(" · "));
+  const choices = document.createElement("div");
+  choices.className = "time-options profiles";
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Recommended times and routes");
+  const timeOnly = new Intl.DateTimeFormat("en-GB", {timeZone: "Asia/Almaty", timeStyle: "short"});
+  const show = (option, button) => {
+    for (const choice of choices.children) choice.setAttribute("aria-pressed", String(choice === button));
+    if (routes) routes.remove();
+    routes = L.geoJSON(option.route, {
+      pane: "route", interactive: false, style: {color: "#087b5b", weight: 6, opacity: 0.95},
+    }).addTo(map);
+    while (panel.lastChild !== choices) panel.lastChild.remove();
+    routeCard("cleaner", mode === "loop" ? "Loop" : "Route", option.route.properties);
+    const departureHour = new Date(option.departure_utc);
+    departureHour.setUTCMinutes(0, 0, 0);
+    const hour = [...get("hour").options].find(item => Date.parse(item.value) === +departureHour);
+    if (hour && hour.value !== get("hour").value) {
+      get("hour").value = hour.value;
+      loadHour(hour.value);
+    }
+    map.fitBounds(routes.getBounds(), {padding: [36, 36], maxZoom: 16});
+  };
+  for (const option of result.options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = hours.format(new Date(option.departure_utc)) + " → " +
+      timeOnly.format(new Date(option.arrival_utc));
+    const detail = document.createElement("small");
+    detail.textContent = formatKm(option.route.properties.distance_m) + " km · " +
+      option.route.properties.exposure.toFixed(1) + " µg·min/m³";
+    button.append(detail);
+    button.addEventListener("click", () => show(option, button));
+    choices.append(button);
+  }
+  panel.append(choices);
+  show(result.options[0], choices.firstElementChild);
+}
+
 function displayLoop(result) {
   routes = L.featureGroup([L.geoJSON(result.route, {
     pane: "route", interactive: false,
@@ -418,21 +496,28 @@ get("build").addEventListener("click", async () => {
   const request = routeRequest;
   get("build").disabled = true;
   const loop = mode === "loop";
-  status(loop ? "Finding a loop…" : "Comparing routes…");
+  const best = bestTimeMode();
+  status(best ? "Comparing routes and departure times…" : loop ? "Finding a loop…" : "Comparing routes…");
   const rule = get("distance-mode").value;
   const options = loop
     ? {distance_km: Number(get("distance-target").value), max_laps: Number(get("max-laps").value)}
     : {end: points.b, ...(rule !== "auto" && {distance: {mode: rule, km: Number(get("route-distance").value)}})};
   try {
-    const result = await api(loop ? "/route/loop" : "/route/compare", {
+    const route = {start: points.a, profile, speed_kmh: Number(get("speed").value), ...options};
+    const payload = best ? {day: get("route-day").value, include_overnight: get("include-overnight").checked,
+      run_id: activeRelease.run_id, route: {type: mode, ...route}} :
+      {...route, departure_utc: departure().toISOString(), run_id: activeRelease.run_id};
+    const result = await api(best ? "/route/best-time" : loop ? "/route/loop" : "/route/compare", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        start: points.a, profile, speed_kmh: Number(get("speed").value),
-        departure_utc: departure().toISOString(), run_id: activeRelease.run_id, ...options,
-      }),
+      body: JSON.stringify(payload),
     });
     if (request !== routeRequest) return;
+    if (best) {
+      displayBestTimes(result);
+      get("result").scrollIntoView({block: "nearest"});
+      return;
+    }
     if (loop) displayLoop(result);
     else if (result.distance) displayLimited(result);
     else displayComparison(result);

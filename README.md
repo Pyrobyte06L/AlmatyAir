@@ -153,6 +153,21 @@ The map uses the cached street geometry and local Leaflet assets.
 Street data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 [Leaflet](https://leafletjs.com/) is distributed with its license in the vendor directory.
 
+### Best time to walk
+
+Select **Find the best time** in the route planner, configure an A-to-B trip or a
+loop, and choose **Today** or **Tomorrow**. The planner ranks up to three
+route and departure pairs by estimated exposure, allows at least one hour
+between trips and requires reliable coverage along each trip. The default
+hours are 07:00–22:00 Almaty time. Enable **Include overnight** to use the
+full selected calendar day. The first recommendation is drawn immediately.
+
+`POST /route/best-time` takes `day`, `include_overnight`, optional `run_id` and
+a `route` object with `type` (`point-to-point` or `loop`) and the same route
+settings as the manual planner. It returns departure and arrival times, route
+GeoJSON and the forecast methods. E3 is labelled when present. If today's
+remaining time is too short, the interface offers to try tomorrow.
+
 ### Publish a forecast for the map
 
 Keep the team's delivery in `artifacts-from-teammate/`. Import the trusted
