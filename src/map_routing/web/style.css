@@ -72,7 +72,8 @@ button:disabled { opacity: .5; cursor: default; }
 .toggle { justify-content: flex-start; align-items: center; gap: 7px; padding-top: 9px; margin: 0; font-weight: 500; color: var(--muted); }
 .toggle input { accent-color: var(--accent); width: 15px; height: 15px; min-height: 0; margin: 0; }
 .legend { padding-top: 12px; }
-.scale { background: linear-gradient(90deg,#2f8870 20%,#83a855 20% 40%,#d7b344 40% 60%,#d47b45 60% 80%,#9c4671 80%); }
+/* Плавный градиент с теми же опорными точками, что и colorStops в app.js (7 точек через равные промежутки) */
+.scale { background: linear-gradient(90deg, rgb(26,152,80) 0%, rgb(145,207,96) 16.67%, rgb(254,224,90) 33.33%, rgb(253,141,60) 50%, rgb(227,26,28) 66.67%, rgb(150,20,100) 83.33%, rgb(73,0,106) 100%); }
 .ticks { font-variant-numeric: tabular-nums; }
 .route-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 #departure { margin-top: 7px; color: var(--muted); font-size: 12px; }

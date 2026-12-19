@@ -10,7 +10,37 @@ map.createPane("route").style.zIndex = 450;
 L.control.scale({imperial: false}).addTo(map);
 
 const speeds = {walk: 4.5, run: 10, bike: 15};
-const colors = [[10, "#2f8870"], [25, "#83a855"], [50, "#d7b344"], [100, "#d47b45"], [Infinity, "#9c4671"]];
+// Непрерывная шкала PM2.5: опорные точки (мкг/м³, цвет RGB).
+// Между точками цвет смешивается линейно, поэтому внутри 50–100 видна разница между районами.
+const colorStops = [
+  [0, [26, 152, 80]],     // зелёный
+  [10, [145, 207, 96]],   // салатовый
+  [25, [254, 224, 90]],   // жёлтый
+  [50, [253, 141, 60]],   // оранжевый
+  [75, [227, 26, 28]],    // красный
+  [100, [150, 20, 100]],  // малиновый
+  [150, [73, 0, 106]],    // тёмно-фиолетовый, всё выше 150 тоже им
+];
+
+// Превращает массив [r, g, b] в строку для Leaflet
+function rgb(c) {
+  return `rgb(${c.map(Math.round).join(",")})`;
+}
+
+// Цвет для значения PM2.5: ищем отрезок между опорными точками и смешиваем их цвета
+function pmColor(pm25) {
+  if (pm25 <= colorStops[0][0]) return rgb(colorStops[0][1]);
+  for (let i = 1; i < colorStops.length; i++) {
+    const [hi, cHi] = colorStops[i];
+    if (pm25 <= hi) {
+      const [lo, cLo] = colorStops[i - 1];
+      const t = (pm25 - lo) / (hi - lo);  // доля пути от lo до hi, от 0 до 1
+      return rgb(cLo.map((c, k) => c + t * (cHi[k] - c)));
+    }
+  }
+  return rgb(colorStops[colorStops.length - 1][1]);
+}
+
 const hours = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Almaty", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"
 });
@@ -97,8 +127,8 @@ function airStyle({properties: {pm25, coverage}}) {
     color: weak ? "#697a69" : "#f4f6ee",
     weight: weak ? 0.9 : 0.5,
     dashArray: weak ? "3 5" : undefined,
-    fillColor: pm25 === null ? "#c7ced1" : colors.find(([max]) => pm25 < max)[1],
-    fillOpacity: {missing: 0.08, weak: 0.19, reliable: 0.38}[coverage],
+    fillColor: pm25 === null ? "#c7ced1" : pmColor(pm25),
+    fillOpacity: {missing: 0.08, weak: 0.25, reliable: 0.6}[coverage],
   };
 }
 
