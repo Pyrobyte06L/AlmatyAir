@@ -22,7 +22,7 @@ On Linux, the containers write files as UID 1000. If `id -u` shows a different n
 | `data/processed/`, `artifacts/*.joblib` | Prepared tables, street graphs and trained models | Runtime archive in Google Drive |
 | `data/raw/`, `artifacts/training/`, `artifacts/mlflow/` | Raw API caches, training caches and MLflow runs | Not shared, rebuilt locally |
 
-Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The forecast used by the service is trained with `python -m src.models.forecast_final`, which writes `artifacts/hourly_final.joblib`.
+Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py`. `python -m src.models.forecast_final` retrains E6 on all data (`hourly_final.joblib`). On 13–19 December 2026 it was slightly less accurate than the validated model, so the service keeps `hourly` (`python -m src.models.forecast_backtest`, results in `reports/figures/backtest_by_*.csv`).
 
 ## Optional time-of-day comparison
 
