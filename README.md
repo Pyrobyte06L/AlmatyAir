@@ -222,6 +222,7 @@ remaining time is too short, the interface offers to try tomorrow.
 
 ### Publish a forecast for the map
 
+If you unpacked the runtime archive, the models and `geography.parquet` are already in place: skip the import below and go to refreshing observations.
 Keep the team's delivery in `artifacts-from-teammate/`. Import the trusted
 hourly and mapping bundles into the project's existing `artifacts/` directory.
 The importer also prepares `data/processed/geography.parquet`. If the delivery

@@ -226,3 +226,6 @@ data/
 artifacts/
 
 /artifacts-from-teammate/
+
+*.tar.gz
+*.zip
