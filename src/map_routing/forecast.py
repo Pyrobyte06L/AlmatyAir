@@ -124,7 +124,9 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *,
         mapping = dict(sources=hourly["sources"], model=None)
         weather = None
     else:
-        hourly = joblib.load(config.ARTIFACTS_DIR / "hourly.joblib")
+        # Финальная модель, переобученная на всех данных, если она есть; иначе модель из отчёта
+        final = config.ARTIFACTS_DIR / "hourly_final.joblib"
+        hourly = joblib.load(final if final.exists() else config.ARTIFACTS_DIR / "hourly.joblib")
         geo = pd.read_parquet(GEOGRAPHY).set_index("location_id")
         mapping = joblib.load(config.ARTIFACTS_DIR / "mapping.joblib")
         # Используем только явно предоставленные выпуски в формате models.
