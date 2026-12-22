@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { LoaderCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { formatHour } from "@/lib/time";
+import { formatHour, formatTime } from "@/lib/time";
 import { PROFILES, ROUTE_STYLES, formatDuration, formatKm } from "@/lib/routing";
 
 const MODES = [
@@ -15,6 +15,12 @@ const DISTANCE_RULES = [
   { id: "auto", label: "Any length" },
   { id: "max", label: "At most" },
   { id: "around", label: "About" },
+];
+
+// Когда выходить: в выбранное время или найти лучшее время по прогнозу
+const SCHEDULES = [
+  { id: "time", label: "Choose a time" },
+  { id: "best", label: "Find the best time" },
 ];
 
 const km = (metres) => (metres / 1000).toFixed(2);
@@ -139,14 +145,19 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
 
   const [profile, setProfile] = useState("walk");
   const [speed, setSpeed] = useState(PROFILES[0].speed);
+  const [schedule, setSchedule] = useState("time");
   const [departureHour, setDepartureHour] = useState(openHours[0] ?? "");
   const [minute, setMinute] = useState(0);
+  const [day, setDay] = useState("today");
+  const [overnight, setOvernight] = useState(false);
   const [rule, setRule] = useState("auto");
   const [limitKm, setLimitKm] = useState(5);
   const [loopKm, setLoopKm] = useState(5);
   const [maxLaps, setMaxLaps] = useState(3);
   const [loading, setLoading] = useState(false);
   const [cards, setCards] = useState([]);
+  const [options, setOptions] = useState([]); // варианты лучшего времени
+  const [selected, setSelected] = useState(0);
   const [message, setMessage] = useState(null);
 
   // Вышел новый выпуск прогноза — старый час выхода может в нём отсутствовать
@@ -157,6 +168,7 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
   // Точки или режим сменились — старый результат к ним больше не относится
   useEffect(() => {
     setCards([]);
+    setOptions([]);
     setMessage(null);
   }, [points.a, points.b, mode]);
 
@@ -167,11 +179,13 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
   const departure = departureHour ? new Date(Date.parse(departureHour) + safeMinute * 60000) : null;
 
   const loop = mode === "loop";
+  const best = schedule === "best";
   const lengthValid = loop ? loopKm >= 0.3 && loopKm <= 50 : rule === "auto" || (limitKm > 0 && limitKm <= 50);
-  const canBuild = Boolean(points.a && (loop || points.b) && departure && lengthValid && !loading);
+  const canBuild = Boolean(points.a && (loop || points.b) && (best || departure) && lengthValid && !loading);
 
   function clearResult() {
     setCards([]);
+    setOptions([]);
     setMessage(null);
     onRoutes([]);
   }
@@ -182,21 +196,70 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
     setMessage(summary);
   }
 
+  // Показать вариант лучшего времени: маршрут на карте и карта на час выхода
+  function showOption(list, index) {
+    const option = list[index];
+    setSelected(index);
+    setCards([{ title: loop ? "Loop" : "Route", tone: "recommended", properties: option.route.properties }]);
+    onRoutes([line("best", option.route, ROUTE_STYLES.recommended)]);
+    const hourStart = Math.floor(Date.parse(option.departure_utc) / 3600000) * 3600000;
+    const mapHour = health.hours.find((h) => Date.parse(h) === hourStart);
+    if (mapHour) onHourChange(mapHour);
+  }
+
+  function handleBest(data) {
+    if (data.status === "too_late") {
+      setMessage({
+        text: data.day === "today"
+          ? "There is not enough time left today to finish this route."
+          : "There is not enough forecast left to finish this route tomorrow.",
+        error: true,
+        suggest: data.suggested_day,
+      });
+      return;
+    }
+    if (!data.options.length) {
+      setMessage({
+        text: data.status === "insufficient_forecast"
+          ? "The current forecast ends too early for this trip."
+          : "No route with reliable PM2.5 coverage throughout the trip was found.",
+        error: true,
+      });
+      return;
+    }
+    setOptions(data.options);
+    showOption(data.options, 0);
+    const notes = ["Ranked by estimated exposure"];
+    if (data.methods.includes("E3")) notes.push("E3 fallback");
+    if (data.partial_forecast) notes.push(`forecast through ${formatHour(data.forecast_end_utc)}`);
+    setMessage({ text: notes.join(" · ") });
+  }
+
   async function build() {
     setLoading(true);
     setCards([]);
-    setMessage({ text: loop ? "Finding a loop…" : "Comparing routes…" });
+    setOptions([]);
+    setMessage({ text: best ? "Comparing routes and departure times…" : loop ? "Finding a loop…" : "Comparing routes…" });
     onRoutes([]);
-    const base = { start: points.a, profile, speed_kmh: speed, departure_utc: departure.toISOString(), run_id: health.run_id };
+    const route = { start: points.a, profile, speed_kmh: speed };
+    const distance = rule !== "auto" ? { distance: { mode: rule, km: limitKm } } : {};
     try {
+      if (best) {
+        const scheduled = loop
+          ? { type: "loop", ...route, distance_km: loopKm, max_laps: maxLaps }
+          : { type: "point-to-point", ...route, end: points.b, ...distance };
+        handleBest(await api.bestTime({ day, include_overnight: overnight, run_id: health.run_id, route: scheduled }));
+        return;
+      }
+      const timed = { ...route, departure_utc: departure.toISOString(), run_id: health.run_id };
       if (loop) {
-        const data = await api.loop({ ...base, distance_km: loopKm, max_laps: maxLaps });
+        const data = await api.loop({ ...timed, distance_km: loopKm, max_laps: maxLaps });
         finish("loop", data, [line("loop", data.route, ROUTE_STYLES.recommended)], loopSummary(data));
       } else if (rule === "auto") {
-        const data = await api.compare({ ...base, end: points.b });
+        const data = await api.compare({ ...timed, end: points.b });
         finish("compare", data, compareLayers(data), compareSummary(data));
       } else {
-        const data = await api.compare({ ...base, end: points.b, distance: { mode: rule, km: limitKm } });
+        const data = await api.compare({ ...timed, end: points.b, ...distance });
         finish("limited", data, limitedLayers(data), limitedSummary(data));
       }
     } catch (e) {
@@ -210,6 +273,10 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
       setLoading(false);
     }
   }
+
+  const buttonLabel = loading
+    ? (best ? "Searching…" : loop ? "Finding…" : "Comparing…")
+    : best ? "Find best times" : loop ? "Find loop" : "Compare routes";
 
   return (
     <div className="space-y-5">
@@ -304,21 +371,49 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
         </section>
       )}
 
-      <section className="grid grid-cols-[1fr_5rem] gap-2">
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          Departure, Almaty time
-          <select className={fieldClass} value={departureHour} disabled={!openHours.length}
-            onChange={(e) => { setDepartureHour(e.target.value); onHourChange(e.target.value); clearResult(); }}>
-            {openHours.map((h) => (
-              <option key={h} value={h}>{formatHour(h)}</option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          Minute
-          <input type="number" className={fieldClass} min={minMinute} max={59} value={safeMinute}
-            onChange={(e) => { setMinute(Number(e.target.value)); clearResult(); }} />
-        </label>
+      <section aria-label="Departure" className="space-y-2">
+        <p className="text-sm font-medium">Departure</p>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Departure mode">
+          {SCHEDULES.map((s) => (
+            <Button key={s.id} variant={schedule === s.id ? "secondary" : "outline"} aria-pressed={schedule === s.id}
+              className="cursor-pointer" onClick={() => { setSchedule(s.id); clearResult(); }}>
+              {s.label}
+            </Button>
+          ))}
+        </div>
+        {best ? (
+          <div className="grid grid-cols-2 items-end gap-2">
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Day
+              <select className={fieldClass} value={day} onChange={(e) => { setDay(e.target.value); clearResult(); }}>
+                <option value="today">Today</option>
+                <option value="tomorrow">Tomorrow</option>
+              </select>
+            </label>
+            <label className="flex h-9 cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" className="size-4 cursor-pointer accent-primary" checked={overnight}
+                onChange={(e) => { setOvernight(e.target.checked); clearResult(); }} />
+              Include overnight
+            </label>
+          </div>
+        ) : (
+          <div className="grid grid-cols-[1fr_5rem] gap-2">
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Hour, Almaty time
+              <select className={fieldClass} value={departureHour} disabled={!openHours.length}
+                onChange={(e) => { setDepartureHour(e.target.value); onHourChange(e.target.value); clearResult(); }}>
+                {openHours.map((h) => (
+                  <option key={h} value={h}>{formatHour(h)}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Minute
+              <input type="number" className={fieldClass} min={minMinute} max={59} value={safeMinute}
+                onChange={(e) => { setMinute(Number(e.target.value)); clearResult(); }} />
+            </label>
+          </div>
+        )}
       </section>
 
       <label className="flex flex-col gap-1 text-sm font-medium">
@@ -330,7 +425,7 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
       <div className="flex gap-2">
         <Button className="flex-1 cursor-pointer" disabled={!canBuild} onClick={build}>
           {loading && <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />}
-          {loading ? (loop ? "Finding…" : "Comparing…") : loop ? "Find loop" : "Compare routes"}
+          {buttonLabel}
         </Button>
         <Button variant="outline" className="cursor-pointer" aria-label="Reset route" onClick={() => { clearResult(); onReset(); }}>
           <RotateCcw aria-hidden="true" />
@@ -338,9 +433,34 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
       </div>
 
       {message && (
-        <p role={message.error ? "alert" : "status"} className={`text-sm ${message.error ? "text-destructive" : "text-muted-foreground"}`}>
-          {message.text}
-        </p>
+        <div className="space-y-1">
+          <p role={message.error ? "alert" : "status"} className={`text-sm ${message.error ? "text-destructive" : "text-muted-foreground"}`}>
+            {message.text}
+          </p>
+          {message.suggest && (
+            <Button variant="link" className="h-auto cursor-pointer p-0"
+              onClick={() => { setDay(message.suggest); setMessage(null); }}>
+              Search {message.suggest} instead
+            </Button>
+          )}
+        </div>
+      )}
+
+      {options.length > 0 && (
+        <section aria-label="Best departure times" className="space-y-2">
+          {options.map((o, i) => (
+            <button key={o.departure_utc} type="button" aria-pressed={selected === i} onClick={() => showOption(options, i)}
+              className={`w-full cursor-pointer rounded-lg border p-3 text-left transition-colors duration-200 hover:bg-accent ${selected === i ? "border-primary bg-accent" : "bg-card"}`}>
+              <span className="font-data block text-sm font-medium">
+                {formatHour(o.departure_utc)} → {formatTime(o.arrival_utc)}
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                {formatKm(o.route.properties.distance_m)}
+                {o.route.properties.exposure !== null && ` · exposure ${Math.round(o.route.properties.exposure)} µg·min/m³`}
+              </span>
+            </button>
+          ))}
+        </section>
       )}
 
       {cards.length > 0 && (
