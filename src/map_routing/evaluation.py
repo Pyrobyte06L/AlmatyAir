@@ -1,37 +1,19 @@
-"""Локальный ретропрогон и парные карты наблюдений и прогноза."""
+"""Повтор прошлого прогноза для вкладки Quality: прогноз только по данным, известным на момент выпуска,
+и сравнение с фактом по ячейкам 500 м. Вызывается из api.py (/evaluation/range и /evaluation/cells)."""
 
-import base64
-from functools import lru_cache
-from io import BytesIO
-from threading import Lock
-
-import geopandas as gpd
-import numpy as np
 import pandas as pd
 import requests
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.collections import LineCollection, PatchCollection
-from matplotlib.colors import BoundaryNorm, ListedColormap
-from matplotlib.figure import Figure
-from matplotlib.patches import Rectangle
 
 from src import config
 from src.collectors.weather import PARAMS, fetch, unpack
 from src.features.forecast import load_runs
-from src.map_routing.basemap import BASEMAP
-from src.map_routing.forecast import ISSUE_DELAY, observations
+from src.map_routing.forecast import ISSUE_DELAY, MAX_OBSERVATION_AGE, observations
 from src.map_routing.observations import RECENT, atomic_parquet, default_archive, read_network
-from src.map_routing.release import DIRECTORY, HOUR, TO_METRES
+from src.map_routing.release import DIRECTORY, HOUR
 from src.map_routing.team_artifacts import GEOGRAPHY
 from src.models.inference import infer, load, make_builder, spatial_grid
 
-from src.map_routing.forecast import ISSUE_DELAY, MAX_OBSERVATION_AGE, observations
-
 WEATHER_DIR = DIRECTORY / "replay_weather"
-VIEWS = {"city": config.ALMATY_BBOX, "zhandosov": (43.200, 76.841, 43.242, 76.926)}
-COLORS = ListedColormap(["#2d896e", "#86a956", "#e5c45e", "#da8655", "#ad537c"])
-LEVELS = [0, 10, 25, 50, 100, 10000]
-RENDER_LOCK = Lock()
 
 
 def target_observations(archive, target=None):
@@ -106,6 +88,7 @@ def report_range():
         "issues": hour_spans(issues),
     }
 
+
 def replay_weather(issue):
     # Историческая задержка IFS из плана. Эти файлы не используются живым обновлятором.
     latest = (issue + ISSUE_DELAY - 6 * HOUR).floor("6h")
@@ -157,49 +140,6 @@ def compare_hour(target, horizon):
         ", ".join(sorted(features.loc[methods == "E6", "weather_run_id"].dropna().unique()))
     )
 
-
-@lru_cache(maxsize=2)
-def map_roads(view):
-    south, west, north, east = VIEWS[view]
-    x0, y0 = TO_METRES.transform(west, south)
-    x1, y1 = TO_METRES.transform(east, north)
-    frame = gpd.read_parquet(BASEMAP, filters=[("rank", "<=", 1 if view == "city" else 2)])
-    frame = frame.cx[x0:x1, y0:y1]
-    return (x0, x1, y0, y1), [list(geo.coords) for geo in frame.geometry]
-
-
-def render_maps(data, view):
-    bounds, roads = map_roads(view)
-    x, y = TO_METRES.transform(data.lon.to_numpy(), data.lat.to_numpy())
-    x0, x1, y0, y1 = bounds
-    within = (x >= x0 - 250) & (x <= x1 + 250) & (y >= y0 - 250) & (y <= y1 + 250)
-    # Общая маска исключает сравнение ячеек с разным покрытием.
-    common = data.observed.notna() & data.forecast.notna() & within
-    coords = list(zip(x[common], y[common]))
-    images = {}
-    with RENDER_LOCK:
-        for label in ("observed", "forecast"):
-            figure = Figure(figsize=(7.9, 5.5), layout="constrained", facecolor="#f5f7f3")
-            axis = figure.subplots()
-            axis.set_facecolor("#e5e9e6")
-            cells = PatchCollection([Rectangle((a - 250, b - 250), 500, 500) for a, b in coords],
-                                    cmap=COLORS, norm=BoundaryNorm(LEVELS, COLORS.N),
-                                    edgecolor="#f5f7e8", linewidth=0.25)
-            cells.set_array(data.loc[common, label].to_numpy())
-            axis.add_collection(cells)
-            axis.add_collection(LineCollection(roads, colors="#425458", linewidths=0.45, alpha=0.63))
-            axis.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal", xticks=[], yticks=[])
-            for spine in axis.spines.values():
-                spine.set_visible(False)
-            axis.text(.02, .025, "© OpenStreetMap contributors", transform=axis.transAxes, fontsize=7,
-                      bbox=dict(facecolor="#f5f7f3", edgecolor="none", alpha=.85))
-            image = BytesIO()
-            FigureCanvasAgg(figure).print_png(image)
-            images[label] = base64.b64encode(image.getvalue()).decode("ascii")
-    error = data.loc[common, "forecast"] - data.loc[common, "observed"]
-    return images, {"cells": int(common.sum()), "mae": round(float(error.abs().mean()), 1) if len(error) else None,
-                    "observed_peak": round(float(data.loc[common, "observed"].max()), 1) if len(error) else None,
-                    "forecast_peak": round(float(data.loc[common, "forecast"].max()), 1) if len(error) else None}
 
 def cell_metrics(data):
     # Сравниваем только ячейки, где есть и наблюдение, и прогноз

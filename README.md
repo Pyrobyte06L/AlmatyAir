@@ -10,7 +10,7 @@ Works the same on Linux, Windows and macOS. You need Docker with Compose, this r
 4. Run `docker compose up -d --build`. The first build takes 5–10 minutes.
 5. Open http://localhost:8088.
 
-`web` serves the map and the route planner. `updater` refreshes AirGradient observations and publishes a new forecast at the start of every hour. Logs: `docker compose logs -f updater`. Stop: `docker compose down`.
+`web` serves the site and the API. The React site is built inside the image, so Node.js is not needed on the host. `updater` refreshes AirGradient observations and publishes a new forecast at the start of every hour. Logs: `docker compose logs -f updater`. Stop: `docker compose down`.
 
 On Linux, the containers write files as UID 1000. If `id -u` shows a different number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
 
@@ -19,10 +19,28 @@ On Linux, the containers write files as UID 1000. If `id -u` shows a different n
 | Where | What | Shared via |
 | --- | --- | --- |
 | `src/`, `tests/`, `docs/`, `reports/` | Code, tests, plan, metrics and figures | Git |
+| `frontend/` | React site (Vite, Tailwind CSS, shadcn/ui, JavaScript) | Git |
 | `data/processed/`, `artifacts/*.joblib` | Prepared tables, street graphs and trained models | Runtime archive in Google Drive |
-| `data/raw/`, `artifacts/training/`, `artifacts/mlflow/` | Raw API caches, training caches and MLflow runs | Not shared, rebuilt locally |
+| `data/raw/`, `artifacts/training/`, `artifacts/mlflow/`, `frontend/node_modules/`, `frontend/dist/` | Raw API caches, training caches, MLflow runs, npm packages and the site build | Not shared, rebuilt locally |
 
 Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py`. `python -m src.models.forecast_final` retrains E6 on all data (`hourly_final.joblib`). On 13–19 December 2026 it was slightly less accurate than the validated model, so the service keeps `hourly` (`python -m src.models.forecast_backtest`, results in `reports/figures/backtest_by_*.csv`).
+
+## Frontend development
+
+The site is in `frontend/` (React 19, Vite, Tailwind CSS, shadcn/ui). All API
+calls are in `frontend/src/lib/api.js`. You need Node.js 22 or newer. Keep
+Docker running for the API and start Vite with live reload:
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Vite forwards API requests to http://127.0.0.1:8088.
+To update the site on port 8088, run `docker compose up -d --build`. Without
+Docker, `npm run build` creates `frontend/dist/`, and FastAPI serves it at `/`
+when the folder exists.
 
 ## Optional time-of-day comparison
 
@@ -153,18 +171,19 @@ python -m src.map_routing.basemap --bbox 76.825 43.185 77.03 43.318
 python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
 ```
 
-Open [the local map](http://127.0.0.1:8088). Choose a departure hour and minute
-and a travel profile. Click A and B inside the marked routing area and
-select **Compare routes**. Route distance starts and ends at the snapped points,
+Build the site once with `npm run build` in `frontend/`, or run `npm run dev`
+there (see [Frontend development](#frontend-development)). Open the **Route**
+tab, choose a travel mode, click A and B on the map, set the departure hour
+and minute and select **Compare routes**. Route distance starts and ends at the snapped points,
 within 100 m of each click. The shortest route is the reference. The algorithm
 tests alternative paths within a 25% detour and only shows a lower-exposure
 route if the estimated reduction is at least 1% with reliable coverage along
 both routes.
 
-For A → B, select **At most** for a strict upper limit or **Around (±10%)** for
-a distance interval. The server returns the lowest estimated PM2.5 exposure
+For A → B, set **Route length** to **At most** for a strict upper limit or
+**About** (±10%) for a distance interval. The server returns the lowest estimated PM2.5 exposure
 among eligible candidates with reliable data. The 25% automatic detour rule
-only applies when the distance mode is **Automatic**. If the shortest path
+only applies when the route length is **Any length**. If the shortest path
 exceeds the upper bound, the app shows the minimum distance. If a longer
 route is needed and the search finds no candidate in the interval, the app
 reports that separately. It never selects a route outside the requested range.
@@ -192,18 +211,16 @@ AirGradient table. It replaces the active release with six historical IDW layers
 python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hour 2026-12-15T01:00Z --hours 6
 ```
 
-Major roads are visible at city scale. Residential streets and
-paths appear as you zoom in, and widths increase with zoom. The basemap
-includes roads that prohibit pedestrians or bicycles. Access restrictions
-apply in the corresponding routing graphs. The **Routing area** button zooms to the street
-network. You can also hide the PM2.5 layer.
+The site shows OpenStreetMap tiles in grayscale under the PM2.5 grid, so the
+browser needs internet access for the basemap. Access restrictions for
+pedestrians and bicycles apply in the corresponding routing graphs.
+`GET /streets` still returns the cached street geometry.
 
 With a local, unfiltered OSM XML extract, append `--osm PATH.osm` to both
 the routing and basemap preparation commands. For a Geofabrik Kazakhstan PBF, use `osmium extract` with the same
 bounding box and convert the clipped extract to XML with `osmium cat`.
-The map uses the cached street geometry and local Leaflet assets.
 Street data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-[Leaflet](https://leafletjs.com/) is distributed with its license in the vendor directory.
+[Leaflet](https://leafletjs.com/) is installed as an npm package.
 
 ### Best time to walk
 
@@ -286,19 +303,26 @@ their actual download time. Hours absent from OpenAQ remain missing.
 
 ### Historical forecast evaluation
 
-Open [Forecast evaluation](http://127.0.0.1:8088/evaluation.html) from the local
-map. Select a target hour in Almaty time, a forecast horizon from 1 to 48 hours
-and an area. The page generates two PNG maps for the same hour and uses a
-shared PM2.5 scale and coverage mask. The default example is 15 December 2026
-at 10:00 with a horizon of 22 hours and a close view of Zhandosov Street.
+Open the **Quality** tab. Choose a target date and hour in Almaty time and how
+many hours earlier the forecast was made (1–48). Hours that cannot be replayed
+are disabled. **Compare with measurements** recreates that forecast and draws
+it on the main map. Switch between **Observed**, **Forecast** and **Error**
+(forecast − observed: blue means too low, red too high). The panel shows MAE,
+bias and both peaks over the cells that have both values.
 
-The replay runs the existing team model and IDW in memory. Sensor hours must
-end by the forecast issue. The historical replay assumes the ECMWF cycle
+The replay runs the reported E6 model (`hourly`) and IDW in memory. Sensor
+hours must end by the forecast issue. Archive hours count as available on time,
+because historical OpenAQ release times are unknown. Live observations count
+from the time they were downloaded, so hours when the updater was offline
+cannot be replayed even after the backfill. The replay assumes the ECMWF cycle
 becomes available six hours after initialization and uses the existing
-issue-plus-ten-minute cutoff. Historical OpenAQ release times are unknown.
-The page displays the actual model used, including E3 when eligible weather
-is unavailable. Replays use a separate weather cache and never publish a live
-map release.
+issue-plus-ten-minute cutoff. The panel shows the model used, including E3 when
+eligible weather is unavailable. Replays use a separate weather cache and never
+publish a live map release.
+
+`GET /evaluation/range` returns the replayable target and issue hours as spans.
+`GET /evaluation/cells?target=...&horizon=...` returns GeoJSON cells with
+`observed`, `forecast` and `error`, plus the metrics.
 
 For a local demo without the team bundle, train and publish the separate E3
 reserve model on the local network archive. Its weights are kept apart from
@@ -329,6 +353,5 @@ returns a closed GeoJSON line, per-lap and total distance, exposure and coverage
 For a constrained comparison, pass `"distance": {"mode": "max", "km": 10}`
 or `"distance": {"mode": "around", "km": 10}` in `POST /route/compare`.
 The backend returns `selected`, the applied bounds and the shortest reference.
-The frontend sends inputs and renders the returned GeoJSON. In the final
-service the updater will publish one hourly forecast snapshot for the city.
-The same routing backend will evaluate each request against that snapshot.
+The site sends inputs and draws the returned GeoJSON. The updater publishes one
+forecast release per hour, and every route request is evaluated against that release.
