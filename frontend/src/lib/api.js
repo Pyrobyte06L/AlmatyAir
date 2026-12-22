@@ -5,7 +5,13 @@ async function request(path, options = {}) {
   const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
   const body = await response.json().catch(() => ({}));
   if (response.status === 404 && body.detail === "Not Found") return null;
-  if (!response.ok) throw new Error(body.detail || `Request failed with status ${response.status}`);
+  if (!response.ok) {
+    // У ошибок проверки FastAPI detail — список, у остальных — строка
+    const text = typeof body.detail === "string" ? body.detail : "Invalid request. Check the route settings.";
+    const error = new Error(text);
+    error.status = response.status; // 409 — пока считали, вышел новый выпуск прогноза
+    throw error;
+  }
   return body;
 }
 

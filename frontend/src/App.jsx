@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BarChart3, Map as MapIcon, MapPin, Route } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -6,11 +6,12 @@ import { api } from "@/lib/api";
 import MapView from "@/components/MapView";
 import ComingSoon from "@/components/ComingSoon";
 import MapPanel from "@/panels/MapPanel";
+import RoutePanel from "@/panels/RoutePanel";
 
 // Вкладки из плана (раздел 7). Готовые наполняем, остальные пока с заглушкой
 const TABS = [
   { id: "map", title: "Map", icon: MapIcon },
-  { id: "route", title: "Route", icon: Route, soon: "Clean routes from A to B and loops." },
+  { id: "route", title: "Route", icon: Route },
   { id: "place", title: "Place", icon: MapPin, soon: "48-hour forecast for any point in the city." },
   { id: "quality", title: "Quality", icon: BarChart3, soon: "How accurate the forecast models are." },
 ];
@@ -20,17 +21,26 @@ export default function App() {
   const [hour, setHour] = useState(null);
   const [layer, setLayer] = useState(null);
   const [error, setError] = useState(null);
+  const [tab, setTab] = useState("map");
+  // Маршрут: точки A и B, какую точку сейчас выбираем на карте, линии маршрутов
+  const [points, setPoints] = useState({});
+  const [picking, setPicking] = useState(null);
+  const [routes, setRoutes] = useState([]);
 
-  // Метаданные активного выпуска прогноза: часы, модель, границы карты
-  useEffect(() => {
+  // Метаданные активного выпуска прогноза. Вызываем снова, если вышел новый выпуск
+  const loadHealth = useCallback(() => {
     api
       .health()
       .then((h) => {
         setHealth(h);
-        setHour(h.hours[0]);
+        setHour((current) => (current && h.hours.includes(current) ? current : h.hours[0]));
       })
       .catch((e) => setError(e.message));
   }, []);
+
+  useEffect(() => {
+    loadHealth();
+  }, [loadHealth]);
 
   // Сетка PM2.5 на выбранный час. Карта общая для всех вкладок, поэтому состояние здесь
   useEffect(() => {
@@ -38,9 +48,33 @@ export default function App() {
     api.map(hour).then(setLayer).catch((e) => setError(e.message));
   }, [hour]);
 
+  function changeTab(value) {
+    setTab(value);
+    // На вкладке маршрута сразу предлагаем выбрать точку A
+    setPicking(value === "route" && !points.a ? "a" : null);
+  }
+
+  // Клик по карте ставит точку A или B, если открыта вкладка маршрута и идёт выбор точки
+  function handleMapClick(point) {
+    if (tab !== "route" || !picking) return;
+    const next = { ...points, [picking]: point };
+    setPoints(next);
+    setRoutes([]);
+    setPicking(!next.a ? "a" : !next.b ? "b" : null);
+  }
+
+  function resetRoute() {
+    setPoints({});
+    setRoutes([]);
+    setPicking("a");
+  }
+
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-background text-foreground">
-      {health && <MapView bounds={health.map_bounds} layer={layer} />}
+      {health && (
+        <MapView bounds={health.map_bounds} layer={layer} points={points} routes={routes}
+          picking={tab === "route" ? picking : null} onMapClick={handleMapClick} />
+      )}
 
       <aside className="absolute z-[1000] flex flex-col gap-4 overflow-hidden rounded-2xl border border-white/60 bg-white/85 p-4 shadow-xl backdrop-blur-xl max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[60dvh] md:top-4 md:left-4 md:w-[360px] md:max-h-[calc(100dvh-2rem)]">
         <header className="flex items-center justify-between">
@@ -62,7 +96,7 @@ export default function App() {
         )}
 
         {health && (
-          <Tabs defaultValue="map" className="flex min-h-0 flex-1 flex-col">
+          <Tabs value={tab} onValueChange={changeTab} className="flex min-h-0 flex-1 flex-col">
             <TabsList className="grid w-full grid-cols-4">
               {TABS.map(({ id, title, icon: Icon }) => (
                 <TabsTrigger key={id} value={id} className="cursor-pointer gap-1.5">
@@ -73,6 +107,10 @@ export default function App() {
             </TabsList>
             <TabsContent value="map" className="min-h-0 flex-1 overflow-y-auto pt-2">
               <MapPanel health={health} hour={hour} onHourChange={setHour} layer={layer} />
+            </TabsContent>
+            <TabsContent value="route" className="min-h-0 flex-1 overflow-y-auto pt-2">
+              <RoutePanel health={health} points={points} picking={picking} onPick={setPicking} onReset={resetRoute}
+                onRoutes={setRoutes} onHourChange={setHour} onReleaseChanged={loadHealth} />
             </TabsContent>
             {TABS.filter((t) => t.soon).map((t) => (
               <TabsContent key={t.id} value={t.id} className="pt-2">

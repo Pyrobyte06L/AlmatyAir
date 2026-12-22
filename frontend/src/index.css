@@ -141,3 +141,22 @@
 .leaflet-tile-pane {
     filter: grayscale(1) contrast(0.9) brightness(1.05);
 }
+
+/* Точки A и B: на карте (divIcon Leaflet) и в кнопках панели */
+.route-pin {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #ffffff;
+    border-radius: 9999px;
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgb(15 23 42 / 0.4);
+}
+.route-pin-a { background: #0369a1; }
+.route-pin-b { background: #334155; }
+
+/* Пока выбираем точку, курсор над картой — прицел */
+.picking .leaflet-container {
+    cursor: crosshair;
+}
