@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import { pmColor } from "@/lib/colors";
 
-// «Портрет» города для лицевой страницы: каждая ячейка 500 м — квадрат цвета текущего прогноза PM2.5.
-// Вход: GeoJSON сетки из /map. Проекция простая (долготу сжимаем на cos широты), для одного города этого хватает
+// Город из ячеек 500 м: каждая ячейка — плитка цвета прогноза PM2.5, как смальта в мозаике.
+// Вход: GeoJSON сетки из /map. crop — какую часть города показать, доли [запад, север, восток, юг].
+// Проекция простая (долготу сжимаем на cos широты), для одного города этого хватает
 const SCALE = 10000;
-const GAP = 0.12; // доля стороны квадрата под промежуток между ячейками
-const OPACITY = { missing: 0.2, weak: 0.55, reliable: 0.95 };
+const GAP = 0.14; // доля стороны плитки под шов между плитками
+const OPACITY = { missing: 0.35, weak: 0.5, reliable: 1 };
+const MISSING = "#c9d3d7";
 
 function layout(layer) {
   const boxes = layer.features.map((f) => {
@@ -38,24 +40,22 @@ function layout(layer) {
   };
 }
 
-export default function CityPortrait({ layer }) {
+export default function CityPortrait({ layer, crop = [0, 0, 1, 1], label, className }) {
   const { width, height, cells } = useMemo(() => layout(layer), [layer]);
+  const [x0, y0, x1, y1] = crop;
+  const viewBox = `${x0 * width} ${y0 * height} ${(x1 - x0) * width} ${(y1 - y0) * height}`;
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={`Map of Almaty made of ${cells.length} squares of 500 m, coloured by the current PM2.5 forecast.`}
-      className="h-auto w-full motion-safe:animate-in motion-safe:fade-in motion-safe:duration-700"
-    >
+    <svg viewBox={viewBox} role="img" aria-label={label} className={className}>
       {cells.map((c) => (
         <rect
           key={c.id}
+          className="la-tile"
           x={c.x}
           y={c.y}
           width={c.w}
           height={c.h}
-          rx={c.w * 0.2}
-          fill={c.pm25 === null ? "#334155" : pmColor(c.pm25)}
+          rx={c.w * 0.12}
+          fill={c.pm25 === null ? MISSING : pmColor(c.pm25)}
           fillOpacity={OPACITY[c.coverage] ?? 0.6}
         />
       ))}

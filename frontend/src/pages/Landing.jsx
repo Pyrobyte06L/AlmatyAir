@@ -1,330 +1,322 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, BarChart3, Cpu, Database, LayoutGrid, Map as MapIcon, MapPin, RefreshCw, Route } from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { useEffect, useRef, useState } from "react";
 import CityPortrait from "@/components/CityPortrait";
+import { Basin, CheckSketch, ErrorChart, Ridge, RouteSketch } from "@/components/LandingArt";
 import { api } from "@/lib/api";
 import { gradientCss } from "@/lib/colors";
 import { formatHour } from "@/lib/time";
-import { cn } from "@/lib/utils";
+// Широкий заголовочный шрифт с кириллицей, как надписи на фасадах алматинского модернизма
+import "@fontsource-variable/unbounded";
+import "./landing.css";
 
-// Лицевая страница: обложка с живой картой города, зачем это нужно, что умеет сервис, как он устроен,
-// модели с честными метриками и команда. Сервис открывается по адресам #/map, #/route, #/place, #/quality
-
-// Кнопки-ссылки: высота 44 px, чтобы в них легко попасть и мышью, и пальцем
-const cta = cn(buttonVariants({ size: "lg" }), "h-11 cursor-pointer gap-2 px-5 text-base");
-const onDark = {
-  primary: "bg-sky-400 text-slate-950 hover:bg-sky-300",
-  secondary: "border-white/25 bg-transparent text-white hover:bg-white/10",
-};
+// Лицевая страница. Идея: зимний Алматы под «крышкой» инверсии. Наверху чистый воздух и хребет,
+// под дымкой — город из плиток 500 м с живым прогнозом, который можно прокрутить на 48 часов вперёд.
+// Сервис открывается по адресам #/map, #/route, #/place, #/quality
 
 const NAV = [
-  { href: "#features", label: "Features" },
-  { href: "#how", label: "How it works" },
-  { href: "#models", label: "Models" },
+  { href: "#lid", label: "Why" },
+  { href: "#tools", label: "Tools" },
+  { href: "#method", label: "Method" },
+  { href: "#evidence", label: "Evidence" },
   { href: "#team", label: "Team" },
 ];
 
-const FEATURES = [
-  { icon: MapIcon, title: "Live map", text: "Hour-by-hour PM2.5 for the next 48 hours across the whole city.", href: "#/map", action: "Open the map" },
-  { icon: Route, title: "Clean routes", text: "Compare the shortest route with a cleaner one, plan a loop of any length or find the best time to go.", href: "#/route", action: "Plan a route" },
-  { icon: MapPin, title: "Forecast for a place", text: "A 48-hour outlook for any address, with the three main reasons behind it.", soon: true },
-  { icon: BarChart3, title: "Forecast check", text: "Replay a past forecast with only the data known at that time and compare it with what sensors measured.", href: "#/quality", action: "Check the models" },
-];
-
-const STEPS = [
-  { icon: Database, title: "Collect", text: "146 AirGradient sensors through OpenAQ, ECMWF IFS weather forecasts, Copernicus CAMS and OpenStreetMap." },
-  { icon: Cpu, title: "Forecast", text: "A LightGBM model predicts PM2.5 at every sensor for the next 48 hours from recent readings, weather and location." },
-  { icon: LayoutGrid, title: "Map", text: "Inverse distance weighting spreads sensor forecasts over a grid of 500 m cells." },
-  { icon: RefreshCw, title: "Publish", text: "A new forecast every hour. Routes are scored on it minute by minute along the way." },
+const PIPELINE = [
+  { title: "146 sensors", text: "AirGradient readings through OpenAQ, every hour" },
+  { title: "Forecast", text: "LightGBM at each sensor, 0 to 48 hours, with ECMWF weather" },
+  { title: "500 m grid", text: "Inverse distance weighting from sensors to 2,093 cells" },
+  { title: "Hourly release", text: "Map and routes read the same release" },
 ];
 
 const MODELS = [
-  { tag: "M1", title: "Calibration", text: "Corrects low-cost sensors against reference stations. It did not transfer to AirGradient, so the service keeps raw readings." },
-  { tag: "M2", title: "Forecast", text: "LightGBM for 0–48 hours at every sensor, plus daily models for days 3–7." },
-  { tag: "M3", title: "Mapping", text: "On hidden stations IDW beat LightGBM and Random Forest: MAE 6.16 against 6.66 and 6.81 µg/m³." },
-  { tag: "M4", title: "Sensor faults", text: "Isolation Forest flags broken sensors: precision 0.47 and recall 0.59 on the test period." },
-  { tag: "KMeans", title: "District types", text: "Groups the city into three types of areas by their daily and seasonal pollution profiles." },
+  { name: "M1 Calibration", job: "Corrects low-cost sensors against reference stations", result: "Did not transfer to AirGradient, so raw readings are used" },
+  { name: "M2 Forecast", job: "LightGBM for 0–48 hours at each sensor, daily models for days 3–7", result: "6 h error 19.7 vs 30.1 µg/m³ for persistence, Oct–Dec 2026" },
+  { name: "M3 Mapping", job: "Spreads sensor values over the 500 m grid", result: "IDW 6.16 vs LightGBM 6.66 and Random Forest 6.81 on hidden stations" },
+  { name: "M4 Sensor faults", job: "Isolation Forest on readings compared with neighbours", result: "Precision 0.47, recall 0.59 on the test period" },
+  { name: "District types", job: "KMeans on daily and seasonal pollution profiles", result: "Three types of areas, silhouette 0.30" },
 ];
 
-const TEAM = [
-  { name: "Miroslav Sklyar", initials: "MS" },
-  { name: "Denis Shamrikov", initials: "DS" },
-  { name: "Yevgeniy Frolov", initials: "YF" },
-];
+const TEAM = ["Miroslav Sklyar", "Denis Shamrikov", "Yevgeniy Frolov"];
 
-// Медиана и 5% самых чистых и грязных ячеек — как в сводке на вкладке Map
+// Медиана и 5% самых чистых и грязных ячеек на выбранный час
 function summarize(layer) {
   const values = layer.features.map((f) => f.properties.pm25).filter((v) => v !== null).sort((a, b) => a - b);
   if (!values.length) return null;
   const at = (q) => values[Math.floor(q * (values.length - 1))];
-  return { low: at(0.05), median: at(0.5), high: at(0.95), cells: values.length };
+  return { low: at(0.05), median: at(0.5), high: at(0.95) };
 }
 
-// Текущий выпуск прогноза для обложки. Без бэкенда страница всё равно открывается, просто без живых цифр
-function useLiveCity() {
-  const [state, setState] = useState({ status: "loading" });
+// Активный выпуск прогноза и сетка на выбранный час. Сетки кэшируем: ползунок двигают туда-обратно
+function useForecast() {
+  const [health, setHealth] = useState(null);
+  const [status, setStatus] = useState("loading");
+  const [index, setIndex] = useState(0);
+  const [layer, setLayer] = useState(null);
+  const cache = useRef(new Map());
+
   useEffect(() => {
-    let alive = true;
-    api
-      .health()
-      .then((health) => api.map(health.hours[0]).then((layer) => ({ health, layer })))
-      .then(({ health, layer }) => alive && setState({ status: "ready", health, layer, stats: summarize(layer) }))
-      .catch(() => alive && setState({ status: "offline" }));
-    return () => {
-      alive = false;
-    };
+    api.health()
+      .then((h) => {
+        if (!h) throw new Error("No forecast");
+        setHealth(h);
+      })
+      .catch(() => setStatus("offline"));
   }, []);
-  return state;
+
+  useEffect(() => {
+    if (!health) return;
+    const hour = health.hours[index];
+    if (cache.current.has(hour)) {
+      setLayer(cache.current.get(hour));
+      setStatus("ready");
+      return;
+    }
+    // Небольшая пауза, чтобы при быстром движении ползунка не грузить каждый промежуточный час
+    const timer = setTimeout(() => {
+      api.map(hour)
+        .then((data) => {
+          cache.current.set(hour, data);
+          setLayer(data);
+          setStatus("ready");
+        })
+        .catch(() => setStatus("offline"));
+    }, layer ? 120 : 0);
+    return () => clearTimeout(timer);
+  }, [health, index]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return { health, status, index, setIndex, layer };
 }
 
-function Stat({ label, value, unit }) {
+function Reading({ label, value }) {
   return (
-    <div>
-      <dt className="text-sm text-slate-400">{label}</dt>
-      <dd className="font-data mt-1 text-3xl text-white">
-        {value}
-        {unit && <span className="ml-1 text-sm text-slate-400">{unit}</span>}
+    <div className="la-reading">
+      <dt>{label}</dt>
+      <dd>
+        <span className="la-num">{value}</span> µg/m³
       </dd>
     </div>
   );
 }
 
-function LiveStatus({ live }) {
-  const text = {
-    loading: "Connecting to the forecast…",
-    offline: "Live data is unavailable right now",
-    ready: live.health && `Live · forecast issued ${formatHour(live.health.issue)}`,
-  }[live.status];
+function Hero({ forecast }) {
+  const { health, status, index, setIndex, layer } = forecast;
+  const stats = layer ? summarize(layer) : null;
+  const hour = health?.hours[index];
   return (
-    <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm text-slate-300">
-      <span aria-hidden="true" className="relative flex size-2">
-        {live.status === "ready" && <span className="absolute inline-flex size-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" />}
-        <span className={cn("relative inline-flex size-2 rounded-full", live.status === "ready" ? "bg-emerald-400" : "bg-slate-500")} />
-      </span>
-      {text}
-    </p>
-  );
-}
-
-function Hero({ live }) {
-  const { stats } = live;
-  return (
-    <section className="relative overflow-hidden bg-slate-950 text-white">
-      {/* Мягкое свечение фона, чисто декоративное */}
-      <div aria-hidden="true" className="pointer-events-none absolute -top-40 right-0 size-[640px] rounded-full bg-sky-500/15 blur-3xl" />
-      <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-6 pt-32 pb-20 lg:grid-cols-[1.05fr_1fr] lg:pt-40 lg:pb-28">
-        <div className="space-y-8">
-          <LiveStatus live={live} />
-          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl">
-            See the air before you step into it
-          </h1>
-          <p className="max-w-xl text-lg text-pretty text-slate-300">
-            AlmatyAir forecasts PM<sub>2.5</sub> for every 500 m of Almaty, hour by hour for the next 48 hours, and finds walking,
-            running and cycling routes with less smog.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <a href="#/map" className={cn(cta, onDark.primary)}>
-              Open the live map <ArrowRight aria-hidden="true" />
-            </a>
-            <a href="#/route" className={cn(cta, onDark.secondary)}>
-              Plan a clean route
-            </a>
-          </div>
-          {stats && (
-            <dl className="grid max-w-lg grid-cols-3 gap-6 border-t border-white/10 pt-6">
-              <Stat label="Median now" value={stats.median} unit="µg/m³" />
-              <Stat label="Dirtiest 5%" value={stats.high} unit="µg/m³" />
-              <Stat label="Cells mapped" value={stats.cells} />
-            </dl>
-          )}
+    <section className="la-hero" aria-labelledby="la-title">
+      <div className="la-wrap la-hero-copy">
+        <h1 id="la-title" className="la-display">Find the cleaner air in Almaty, hour by hour</h1>
+        <p className="la-lead">
+          In winter the city sits under a lid of smog. AlmatyAir forecasts PM<sub>2.5</sub> for every 500 m for the next 48 hours
+          and routes your walk, run or ride through the cleaner side of it.
+        </p>
+        <div className="la-actions">
+          <a href="#/map" className="la-button">Open the live map</a>
+          <a href="#/route" className="la-button la-button-quiet">Plan a cleaner route</a>
         </div>
+      </div>
 
-        <figure className="space-y-4">
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 shadow-2xl shadow-sky-950/50">
-            {live.status === "ready" ? (
-              <CityPortrait layer={live.layer} />
-            ) : live.status === "loading" ? (
-              <Skeleton className="aspect-[4/3] w-full bg-white/10" />
+      <div className="la-stage">
+        <Ridge />
+        <div className="la-lid" aria-hidden="true">
+          <span>Inversion lid: smoke stays below it</span>
+        </div>
+        <div className="la-wrap la-city">
+          <dl className="la-readings">
+            {stats ? (
+              <>
+                <Reading label="City median" value={stats.median} />
+                <Reading label="Cleanest 5% of cells" value={stats.low} />
+                <Reading label="Dirtiest 5% of cells" value={stats.high} />
+              </>
             ) : (
-              <div className="flex aspect-[4/3] items-center justify-center text-center text-sm text-slate-400">
-                Start the backend to see the live map of the city here.
-              </div>
+              <p className="la-note">{status === "offline" ? "The live forecast is not available right now." : "Loading the live forecast…"}</p>
             )}
-          </div>
-          <figcaption className="space-y-2 text-sm text-slate-400">
-            <div className="h-1.5 rounded-full" style={{ background: gradientCss }} />
-            <div className="font-data flex justify-between text-xs">
-              <span>0</span>
-              <span>25</span>
-              <span>50</span>
-              <span>100</span>
-              <span>150+ µg/m³</span>
+          </dl>
+
+          <figure className="la-mosaic">
+            {layer ? (
+              <CityPortrait layer={layer} label={`Almaty as ${layer.features.length} tiles of 500 m, coloured by the PM2.5 forecast for ${formatHour(hour)}.`} />
+            ) : (
+              <div className="la-mosaic-empty">{status === "offline" ? "Start the backend to see the city here." : ""}</div>
+            )}
+          </figure>
+
+          <div className="la-scrub">
+            {health && (
+              <>
+                <label htmlFor="la-hour">
+                  Forecast for <strong>{formatHour(hour)}</strong>
+                  <span className="la-muted"> {index === 0 ? "now" : `in ${index} h`}</span>
+                </label>
+                <input id="la-hour" type="range" min={0} max={health.hours.length - 1} value={index}
+                  onChange={(e) => setIndex(Number(e.target.value))} />
+                <p className="la-muted">Drag to see the next 48 hours. Issued {formatHour(health.issue)}.</p>
+              </>
+            )}
+            <div className="la-scale" aria-hidden="true">
+              <div className="la-scale-bar" style={{ background: gradientCss }} />
+              <div className="la-scale-ticks"><span>0</span><span>25</span><span>50</span><span>100</span><span>150+</span></div>
             </div>
-            <p>Every square is a 500 m cell, coloured by the current forecast. Faded squares have few sensors nearby.</p>
-          </figcaption>
-        </figure>
-      </div>
-    </section>
-  );
-}
-
-function SectionHeading({ eyebrow, title, text }) {
-  return (
-    <div className="max-w-2xl space-y-3">
-      <p className="text-sm font-semibold tracking-wide text-primary uppercase">{eyebrow}</p>
-      <h2 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{title}</h2>
-      {text && <p className="text-lg text-pretty text-muted-foreground">{text}</p>}
-    </div>
-  );
-}
-
-function WhyItMatters({ stats }) {
-  const ratio = stats && stats.low > 0 ? Math.round((stats.high / stats.low) * 10) / 10 : null;
-  const facts = [
-    { value: "15", unit: "µg/m³", text: "The World Health Organization guideline for average PM2.5 over 24 hours." },
-    { value: "207", unit: "µg/m³", text: "Highest hourly reading at a single sensor during the smog of 15 December 2026 in our data." },
-    ratio
-      ? { value: `${ratio}×`, text: "Right now the dirtiest 5% of the city has this many times more PM2.5 than the cleanest 5%." }
-      : { value: "48", unit: "hours", text: "How far ahead the forecast goes. It is refreshed every hour." },
-  ];
-  return (
-    <section className="mx-auto max-w-6xl space-y-12 px-6 py-24">
-      <SectionHeading
-        eyebrow="Why it matters"
-        title="Smog in Almaty is local, and it changes by the hour"
-        text="One number for the whole city hides the street you are on. Fine particles get deep into the lungs, so where and when you walk matters."
-      />
-      <dl className="grid gap-6 sm:grid-cols-3">
-        {facts.map((f) => (
-          <div key={f.text} className="rounded-2xl border bg-card p-6">
-            <dt className="font-data text-4xl text-foreground">
-              {f.value}
-              {f.unit && <span className="ml-1 text-base text-muted-foreground">{f.unit}</span>}
-            </dt>
-            <dd className="mt-3 text-muted-foreground">{f.text}</dd>
           </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-function Features() {
-  return (
-    <section id="features" className="scroll-mt-20 bg-white">
-      <div className="mx-auto max-w-6xl space-y-12 px-6 py-24">
-        <SectionHeading eyebrow="Features" title="What you can do" />
-        <div className="grid gap-6 sm:grid-cols-2">
-          {FEATURES.map(({ icon: Icon, title, text, href, action, soon }) => (
-            <article key={title} className={cn("flex flex-col gap-4 rounded-2xl border p-6 transition-shadow duration-200", soon ? "bg-muted/40" : "bg-card hover:shadow-lg")}>
-              <div className="flex items-center justify-between">
-                <span className="flex size-11 items-center justify-center rounded-xl bg-secondary text-primary">
-                  <Icon aria-hidden="true" className="size-5" />
-                </span>
-                {soon && <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">Coming soon</span>}
-              </div>
-              <h3 className="text-xl font-semibold">{title}</h3>
-              <p className="flex-1 text-muted-foreground">{text}</p>
-              {!soon && (
-                <a href={href} className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-primary hover:underline">
-                  {action} <ArrowRight aria-hidden="true" className="size-4" />
-                </a>
-              )}
-            </article>
-          ))}
         </div>
       </div>
     </section>
   );
 }
 
-function HowItWorks() {
+function Why() {
   return (
-    <section id="how" className="mx-auto max-w-6xl scroll-mt-20 space-y-12 px-6 py-24">
-      <SectionHeading eyebrow="How it works" title="From sensors to a forecast for every street" />
-      <ol className="grid gap-6 md:grid-cols-4">
-        {STEPS.map(({ icon: Icon, title, text }, i) => (
-          <li key={title} className="relative space-y-3 rounded-2xl border bg-card p-6">
-            <div className="flex items-center gap-3">
-              <span className="font-data flex size-8 items-center justify-center rounded-full bg-primary text-sm text-primary-foreground">{i + 1}</span>
-              <Icon aria-hidden="true" className="size-5 text-primary" />
+    <section id="lid" className="la-section la-why">
+      <div className="la-wrap la-split">
+        <div className="la-prose">
+          <h2 className="la-h2">Smog in Almaty is local, and it moves by the hour</h2>
+          <p>
+            On cold, still days warmer air settles above the basin like a lid. Smoke from heating and traffic stays under it,
+            while the peaks above stay clear. Inside the city the difference between streets can be several times, and it changes
+            through the day.
+          </p>
+          <dl className="la-facts">
+            <div>
+              <dt><span className="la-num">15</span> µg/m³</dt>
+              <dd>The World Health Organization guideline for average PM2.5 over 24 hours.</dd>
             </div>
-            <h3 className="text-lg font-semibold">{title}</h3>
-            <p className="text-muted-foreground">{text}</p>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-function Models() {
-  return (
-    <section id="models" className="scroll-mt-20 bg-white">
-      <div className="mx-auto max-w-6xl space-y-12 px-6 py-24">
-        <SectionHeading
-          eyebrow="Models"
-          title="Four models, tested honestly"
-          text="Each model was chosen on validation data and scored once on a held-out period. Forecasts are compared with persistence: the assumption that the air stays as it is now."
-        />
-        <div className="grid gap-6 md:grid-cols-2">
-          <div className="rounded-2xl bg-slate-950 p-8 text-white">
-            <p className="font-data text-5xl text-sky-300">−35%</p>
-            <p className="mt-3 text-lg font-medium">6-hour forecast error on the test period</p>
-            <p className="mt-2 text-slate-400">October–December 2026: MAE 19.7 µg/m³ against 30.1 for persistence.</p>
-          </div>
-          <div className="rounded-2xl bg-slate-950 p-8 text-white">
-            <p className="font-data text-5xl text-sky-300">−30%</p>
-            <p className="mt-3 text-lg font-medium">On a fresh week no model had seen</p>
-            <p className="mt-2 text-slate-400">13–19 December 2026: MAE 15.5 µg/m³ against 22.1 at 6 hours ahead.</p>
-          </div>
+            <div>
+              <dt><span className="la-num">207</span> µg/m³</dt>
+              <dd>The highest hourly reading at one sensor during the smog of 15 December 2026 in our data.</dd>
+            </div>
+          </dl>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {MODELS.map((m) => (
-            <article key={m.tag} className="space-y-2 rounded-2xl border bg-card p-5">
-              <span className="font-data rounded-md bg-secondary px-2 py-0.5 text-xs text-primary">{m.tag}</span>
-              <h3 className="pt-2 font-semibold">{m.title}</h3>
-              <p className="text-sm text-muted-foreground">{m.text}</p>
-            </article>
-          ))}
-        </div>
+        <Basin />
       </div>
     </section>
   );
 }
 
-function Team() {
+function Tools({ layer }) {
   return (
-    <section id="team" className="mx-auto max-w-6xl scroll-mt-20 space-y-12 px-6 py-24">
-      <SectionHeading eyebrow="Team" title="Who built it" text="Machine learning final project, December 2026." />
-      <ul className="grid gap-6 sm:grid-cols-3">
-        {TEAM.map((p) => (
-          <li key={p.name} className="flex items-center gap-4 rounded-2xl border bg-card p-6">
-            <span aria-hidden="true" className="font-data flex size-12 items-center justify-center rounded-full bg-secondary text-primary">
-              {p.initials}
-            </span>
-            <span className="text-lg font-medium">{p.name}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="text-muted-foreground">Supervisor: Adilet Yerkin</p>
+    <section id="tools" className="la-section">
+      <div className="la-wrap">
+        <h2 className="la-h2">What you can do with it</h2>
+        <div className="la-tool">
+          <div className="la-tool-art">
+            {layer ? <CityPortrait layer={layer} crop={[0.25, 0.2, 0.8, 0.7]} label="Close-up of the live forecast tiles in the centre of Almaty." /> : <div className="la-mosaic-empty" />}
+          </div>
+          <div className="la-tool-copy">
+            <h3>Live map</h3>
+            <p>Every 500 m cell of the city, hour by hour for the next two days. Faded tiles have few sensors nearby, so the estimate there is less sure.</p>
+            <a href="#/map" className="la-link">Open the map</a>
+          </div>
+        </div>
+        <div className="la-tool la-tool-flip">
+          <div className="la-tool-art">
+            <RouteSketch />
+            <p className="la-caption">Illustration, not live data</p>
+          </div>
+          <div className="la-tool-copy">
+            <h3>Cleaner routes</h3>
+            <p>
+              Compare the shortest way with one that breathes less smog, set a length limit, plan a loop for a run, or ask for the
+              best time to leave today or tomorrow. Walk, run or bike.
+            </p>
+            <a href="#/route" className="la-link">Plan a route</a>
+          </div>
+        </div>
+        <div className="la-tool">
+          <div className="la-tool-art">
+            <CheckSketch />
+            <p className="la-caption">Illustration, not live data</p>
+          </div>
+          <div className="la-tool-copy">
+            <h3>Forecast check</h3>
+            <p>Pick any past hour, replay the forecast with only the data known at that time, and compare it with what the sensors measured.</p>
+            <a href="#/quality" className="la-link">Check the forecast</a>
+          </div>
+        </div>
+        <p className="la-soon">
+          <strong>Coming soon:</strong> a 48-hour outlook for any address, with the three main reasons behind it.
+        </p>
+      </div>
     </section>
   );
 }
 
-function FinalCall() {
+function Method() {
   return (
-    <section className="bg-slate-950 text-white">
-      <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-6 py-16 md:flex-row md:items-center">
-        <h2 className="text-3xl font-semibold tracking-tight text-balance">Check the air before your next walk</h2>
-        <div className="flex flex-wrap gap-3">
-          <a href="#/map" className={cn(cta, onDark.primary)}>
-            Open the live map <ArrowRight aria-hidden="true" />
-          </a>
-          <a href="#/route" className={cn(cta, onDark.secondary)}>
-            Plan a clean route
-          </a>
+    <section id="method" className="la-section la-method">
+      <div className="la-wrap">
+        <h2 className="la-h2">How the forecast is made</h2>
+        <ol className="la-pipeline">
+          {PIPELINE.map((step) => (
+            <li key={step.title}>
+              <h3>{step.title}</h3>
+              <p>{step.text}</p>
+            </li>
+          ))}
+        </ol>
+        <p className="la-muted la-method-note">
+          Inputs: AirGradient, Clarity and AirNow sensors via OpenAQ, ECMWF IFS weather forecasts, Copernicus CAMS and OpenStreetMap.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function Evidence() {
+  return (
+    <section id="evidence" className="la-section">
+      <div className="la-wrap">
+        <div className="la-split la-split-chart">
+          <div className="la-prose">
+            <h2 className="la-h2">Tested on a week it had never seen</h2>
+            <p>
+              We froze the model and scored it on 13–19 December 2026. Lower is better: the bars show the average error of the
+              forecast against simply assuming the air stays as it is now.
+            </p>
+            <ul className="la-legend">
+              <li><span className="la-swatch la-swatch-base" />Persistence: the air stays as it is</li>
+              <li><span className="la-swatch la-swatch-model" />AlmatyAir forecast</li>
+            </ul>
+          </div>
+          <figure>
+            <ErrorChart />
+            <figcaption className="la-caption">Mean absolute error, µg/m³, by how far ahead the forecast looks</figcaption>
+          </figure>
+        </div>
+
+        <table className="la-table">
+          <caption className="la-h3">Every model in the project</caption>
+          <thead>
+            <tr><th scope="col">Model</th><th scope="col">What it does</th><th scope="col">Result</th></tr>
+          </thead>
+          <tbody>
+            {MODELS.map((m) => (
+              <tr key={m.name}>
+                <th scope="row">{m.name}</th>
+                <td>{m.job}</td>
+                <td>{m.result}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Close() {
+  return (
+    <section id="team" className="la-section la-close">
+      <div className="la-wrap">
+        <div className="la-close-call">
+          <h2 className="la-h2">Check the air before your next walk</h2>
+          <div className="la-actions">
+            <a href="#/map" className="la-button">Open the live map</a>
+            <a href="#/route" className="la-button la-button-quiet">Plan a cleaner route</a>
+          </div>
+        </div>
+        <div className="la-team">
+          <p>Built by {TEAM.join(", ")}. Supervisor Adilet Yerkin.</p>
+          <p className="la-muted">Machine learning final project, December 2026.</p>
         </div>
       </div>
     </section>
@@ -332,49 +324,34 @@ function FinalCall() {
 }
 
 export default function Landing() {
-  const live = useLiveCity();
+  const forecast = useForecast();
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <a href="#main" className="sr-only rounded-md bg-white px-3 py-2 text-slate-950 focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60]">
-        Skip to content
-      </a>
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-slate-950/80 backdrop-blur-lg">
-        <nav aria-label="Main" className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          <a href="#/" className="text-xl font-semibold tracking-tight text-white">
-            Almaty<span className="text-sky-400">Air</span>
-          </a>
-          <div className="flex items-center gap-6">
-            <ul className="hidden items-center gap-6 md:flex">
-              {NAV.map((n) => (
-                <li key={n.href}>
-                  <a href={n.href} className="text-sm text-slate-300 transition-colors duration-200 hover:text-white">
-                    {n.label}
-                  </a>
-                </li>
-              ))}
-            </ul>
-            <a href="#/map" className={cn(buttonVariants(), "h-10 cursor-pointer px-4", onDark.primary)}>
-              Open the map
-            </a>
-          </div>
+    <div className="la">
+      <a href="#la-main" className="la-skip">Skip to content</a>
+      <header className="la-nav">
+        <nav aria-label="Main" className="la-wrap la-nav-row">
+          <a href="#/" className="la-wordmark">AlmatyAir</a>
+          <ul>
+            {NAV.map((n) => (
+              <li key={n.href}><a href={n.href}>{n.label}</a></li>
+            ))}
+          </ul>
+          <a href="#/map" className="la-button la-button-small">Open the map</a>
         </nav>
       </header>
-
-      <main id="main">
-        <Hero live={live} />
-        <WhyItMatters stats={live.stats} />
-        <Features />
-        <HowItWorks />
-        <Models />
-        <Team />
-        <FinalCall />
+      <main id="la-main">
+        <Hero forecast={forecast} />
+        <Why />
+        <Tools layer={forecast.layer} />
+        <Method />
+        <Evidence />
+        <Close />
       </main>
-
-      <footer className="border-t border-white/10 bg-slate-950 text-slate-400">
-        <div className="mx-auto max-w-6xl space-y-2 px-6 py-10 text-sm">
+      <footer className="la-footer">
+        <div className="la-wrap">
           <p>
             Data: OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF, Copernicus CAMS and ©{" "}
-            <a href="https://www.openstreetmap.org/copyright" className="underline hover:text-white">OpenStreetMap contributors</a>.
+            <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.
           </p>
           <p>Forecasts are model estimates, not official air quality warnings.</p>
         </div>
