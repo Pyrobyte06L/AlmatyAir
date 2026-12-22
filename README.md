@@ -24,6 +24,36 @@ On Linux, the containers write files as UID 1000. If `id -u` shows a different n
 
 Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py`. `python -m src.models.forecast_final` retrains E6 on all data (`hourly_final.joblib`). On 13–19 December 2026 it was slightly less accurate than the validated model, so the service keeps `hourly` (`python -m src.models.forecast_backtest`, results in `reports/figures/backtest_by_*.csv`).
 
+## Optional eight-district comparison
+
+The [offline HTML report](reports/districts.html) compares the frozen hourly E6
+(A), pooled LightGBM with a categorical administrative district (B), and eight
+independent district specialists (C). These are **not** replacements for the service.
+The [CSV results](reports/figures/districts/) include paired station errors, spatial
+contrasts, boundary errors, local replay and feature attribution.
+
+With the existing observed station tables, geography, IFS run archive and frozen
+hourly bundle, run from the repository root in the training environment:
+
+```sh
+python -m src.models.districts
+python -m src.models.district_evaluation
+python -m unittest discover -s tests -p "test_districts.py"
+```
+
+Training rebuilds features offline, retaining all neighbors before splitting
+targets. It writes only experimental bundles under `artifacts/districts/` and
+logs to `M2_District_Specialization` in local MLflow. Evaluation regenerates
+the CSVs, not the dated HTML snapshot. The October–December period has already
+been inspected; it is not an untouched test. The additional replay needs
+locally cached sensor arrivals and corresponding IFS files, not API calls.
+
+Use `src.models.district_inference.batch(issue, observations, geography, weather, variant="C")`
+for the station-level alternative, or select `"B"`. Supply the existing UTC
+station history available at the cutoff, geography indexed by location ID
+(including the original district labels), and weather runs as for E6. The
+result covers h=0–48. Sites outside the city use the unchanged global bundle.
+
 ## Optional time-of-day comparison
 
 The [standalone HTML report](reports/time_of_day.html) compares four hourly
