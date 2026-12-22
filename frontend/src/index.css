@@ -160,3 +160,10 @@
 .picking .leaflet-container {
     cursor: crosshair;
 }
+
+/* Плавная прокрутка по якорям лицевой страницы, если человек не просил убрать анимации */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}

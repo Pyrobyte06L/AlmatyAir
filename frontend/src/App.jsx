@@ -21,12 +21,13 @@ const TABS = [
 // Один и тот же пустой список, чтобы карта не пересчитывала маршруты на каждой отрисовке
 const NO_ROUTES = [];
 
-export default function App() {
+// tab и onTabChange приходят из Root: вкладка хранится в адресе страницы (#/map, #/route…),
+// поэтому кнопка «назад» в браузере и ссылки с лицевой страницы открывают нужную вкладку
+export default function App({ tab, onTabChange }) {
   const [health, setHealth] = useState(null);
   const [hour, setHour] = useState(null);
   const [layer, setLayer] = useState(null);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState("map");
   // Маршрут: точки A и B, какую точку сейчас выбираем на карте, линии маршрутов
   const [points, setPoints] = useState({});
   const [picking, setPicking] = useState(null);
@@ -57,11 +58,15 @@ export default function App() {
     api.map(hour).then(setLayer).catch((e) => setError(e.message));
   }, [hour]);
 
-  function changeTab(value) {
-    setTab(value);
-    // На вкладке маршрута сразу предлагаем выбрать точку A
-    setPicking(value === "route" && !points.a ? "a" : null);
-  }
+  // Сервис занимает весь экран: если на лицевой странице прокрутили вниз, начинаем сверху
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
+  // На вкладке маршрута сразу предлагаем выбрать точку A
+  useEffect(() => {
+    setPicking(tab === "route" && !points.a ? "a" : null);
+  }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Клик по карте ставит точку A или B, если открыта вкладка маршрута и идёт выбор точки
   function handleMapClick(point) {
@@ -105,7 +110,9 @@ export default function App() {
       <aside className="absolute z-[1000] flex flex-col gap-4 overflow-hidden rounded-2xl border border-white/60 bg-white/85 p-4 shadow-xl backdrop-blur-xl max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[60dvh] md:top-4 md:left-4 md:w-[360px] md:max-h-[calc(100dvh-2rem)]">
         <header className="flex items-center justify-between">
           <h1 className="text-xl font-semibold tracking-tight">
-            Almaty<span className="text-primary">Air</span>
+            <a href="#/" className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring" title="Back to the home page">
+              Almaty<span className="text-primary">Air</span>
+            </a>
           </h1>
         </header>
 
@@ -122,7 +129,7 @@ export default function App() {
         )}
 
         {health && (
-          <Tabs value={tab} onValueChange={changeTab} className="flex min-h-0 flex-1 flex-col">
+          <Tabs value={tab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
             <TabsList className="grid w-full grid-cols-4">
               {TABS.map(({ id, title, icon: Icon }) => (
                 <TabsTrigger key={id} value={id} className="cursor-pointer gap-1.5">
