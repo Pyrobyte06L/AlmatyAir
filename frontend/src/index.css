@@ -47,41 +47,41 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* AlmatyAir: цвета интерфейса (небесно-синий). Цвета шкалы PM2.5 — отдельно, в src/lib/colors.js,
-   чтобы интерфейс не путался с данными. Основной #0369a1: белый текст на нём даёт контраст ~5.9:1 */
+/* AlmatyAir: цвета интерфейса (бирюза Большого Алматинского озера). Цвета шкалы PM2.5 — отдельно, в src/lib/colors.js,
+   чтобы интерфейс не путался с данными. Основной #0e7c8c: белый текст на нём даёт контраст ~4.9:1 */
 :root {
-    --background: #f0f9ff;
-    --foreground: #0f172a;
+    --background: #f3f6f7;
+    --foreground: #14232d;
     --card: #ffffff;
-    --card-foreground: #0f172a;
+    --card-foreground: #14232d;
     --popover: #ffffff;
-    --popover-foreground: #0f172a;
-    --primary: #0369a1;
+    --popover-foreground: #14232d;
+    --primary: #0e7c8c;
     --primary-foreground: #ffffff;
-    --secondary: #e0f2fe;
-    --secondary-foreground: #0c4a6e;
-    --muted: #eff7fb;
-    --muted-foreground: #475569;
-    --accent: #e0f2fe;
-    --accent-foreground: #0c4a6e;
+    --secondary: #dff1f2;
+    --secondary-foreground: #0a5f6b;
+    --muted: #e6ecee;
+    --muted-foreground: #4a5a63;
+    --accent: #dff1f2;
+    --accent-foreground: #0a5f6b;
     --destructive: #dc2626;
-    --border: #d6e7f0;
-    --input: #d6e7f0;
-    --ring: #0369a1;
-    --chart-1: #0369a1;
+    --border: #cfd8dc;
+    --input: #cfd8dc;
+    --ring: #0e7c8c;
+    --chart-1: #0e7c8c;
     --chart-2: #0ea5e9;
-    --chart-3: #475569;
+    --chart-3: #4a5a63;
     --chart-4: #94a3b8;
-    --chart-5: #0f172a;
+    --chart-5: #14232d;
     --radius: 0.75rem;
     --sidebar: #f8fafc;
-    --sidebar-foreground: #0f172a;
-    --sidebar-primary: #0369a1;
+    --sidebar-foreground: #14232d;
+    --sidebar-primary: #0e7c8c;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #e0f2fe;
-    --sidebar-accent-foreground: #0c4a6e;
-    --sidebar-border: #d6e7f0;
-    --sidebar-ring: #0369a1;
+    --sidebar-accent: #dff1f2;
+    --sidebar-accent-foreground: #0a5f6b;
+    --sidebar-border: #cfd8dc;
+    --sidebar-ring: #0e7c8c;
 }
 
 .dark {
@@ -153,7 +153,7 @@
     font-weight: 600;
     box-shadow: 0 1px 4px rgb(15 23 42 / 0.4);
 }
-.route-pin-a { background: #0369a1; }
+.route-pin-a { background: #0e7c8c; }
 .route-pin-b { background: #334155; }
 
 /* Пока выбираем точку, курсор над картой — прицел */
