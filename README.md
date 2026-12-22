@@ -12,6 +12,11 @@ Works the same on Linux, Windows and macOS. You need Docker with Compose, this r
 
 `web` serves the site and the API. The React site is built inside the image, so Node.js is not needed on the host. `updater` refreshes AirGradient observations and publishes a new forecast at the start of every hour. Logs: `docker compose logs -f updater`. Stop: `docker compose down`.
 
+Use one scheduler per data directory. If you previously installed the Linux
+user timer, run `systemctl --user disable --now almatyair-forecast.timer`
+before starting Compose. Let any running service finish. Otherwise the host
+checkout can acquire the shared lock first and Docker skips that hour.
+
 On Linux, the containers write files as UID 1000. If `id -u` shows a different number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
 
 ## Project layout
@@ -272,6 +277,7 @@ hour using data already available, or `--issue` for a labelled historical replay
 
 ### Hourly updates
 
+The following setup is an alternative for hosts without the Docker updater.
 Run these commands from the repository root with the project environment and
 an OpenAQ key in `.env`. On Linux with a user systemd session, install the timer
 and start one initial update.
@@ -326,7 +332,13 @@ python -m src.models.forecast_backtest --mode published
 Reports go to `reports/figures/backtest/<mode>/` (override the root with
 `--output`). `issues.csv` lists scheduled starts since 13 December 2026 UTC
 through the last observed hour. Unavailable includes hours before station
-logging began. With no eligible issues only this file is written.
+logging began. With no eligible issues the score tables are omitted.
+In published mode, `publications.csv` also lists live maps from this period,
+including new releases beyond the last observed hour. Check for
+`awaiting_observations` while measurements catch up. A `map_only` release
+lacks a station snapshot. A `mismatch` means the snapshot disagrees with
+the map's issue, run ID, grid ID or mode. Only `eligible` pairs enter selection
+and individual stations may still lack measurements.
 `by_h.csv` and `by_period.csv` count all station slots for eligible starts
 through the last observed hour, including missing predictions. Coverage and
 method shares use all slots. MAE, RMSE and bias use the `n` pairs with a

@@ -61,6 +61,30 @@ class StationBacktestTests(unittest.TestCase):
         self.assertEqual(frame.method.tolist(), ["E3", "missing"])
         self.assertEqual(pd.read_parquet(self.path).pm25.item(), 15)
 
+    def test_pending_mismatch_and_legacy_maps_are_not_scored(self):
+        self.release(10, 2)
+        path, = (self.archive / "stations").glob("*.parquet")
+        def check(last, expected):
+            inventory = bt.publication_inventory(self.archive, last)
+            self.assertEqual(inventory.status.item(), expected)
+            self.assertEqual(list(bt.published(self.archive, last, inventory)), [])
+
+        check(T - HOUR, "awaiting_observations")
+        frame = pd.read_parquet(path)
+        frame.loc[1, "grid_id"] = "other"
+        frame.to_parquet(path)
+        check(T, "mismatch")
+        path.unlink()
+        check(T, "map_only")
+
+    def test_published_scores_only_matching_station_and_hour(self):
+        self.release(10, 2)
+        facts = pd.DataFrame(dict(time_utc=[T, T, T + HOUR], location_id=[1, 2, 1],
+                                  pm25=[13., 40., 100.]))
+        bt.report(bt.published(self.archive, T), facts, [T], self.root, "published")
+        row = pd.read_csv(self.root / "by_h.csv").iloc[0]
+        self.assertEqual((row.n, row.mae, row.bias, row.coverage), (1, 3, -3, .5))
+
     def test_failed_switch_does_not_count_as_publication(self):
         with patch.object(Path, "replace", side_effect=OSError):
             with self.assertRaises(OSError):

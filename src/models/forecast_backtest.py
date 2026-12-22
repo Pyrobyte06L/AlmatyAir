@@ -63,15 +63,36 @@ def replay(archive, issues, last_fact):
                 yield frame.assign(model=name, pred=pred, method=method)
 
 
-def published(archive, last_fact):
+def publication_inventory(archive, last_fact):
+    # Карта без станционного файла и выпуск в ожидании фактов требуют разных действий.
+    rows = []
+    for path in sorted(archive.glob("*.parquet")):
+        meta = pd.read_parquet(path, columns=["issue", "run_id", "grid_id", "forecast_mode"]).iloc[0]
+        if meta.forecast_mode != "live" or meta.issue < FIRST_ISSUE:
+            continue
+        snapshot = archive / "stations" / path.name
+        state = "map_only"
+        if snapshot.exists():
+            keys = ["issue", "run_id", "grid_id", "forecast_mode"]
+            ids = pd.read_parquet(snapshot, columns=keys).drop_duplicates()
+            if len(ids) != 1 or not ids.iloc[0].eq(meta[keys]).all():
+                state = "mismatch"
+            elif pd.isna(last_fact) or meta.issue > last_fact:
+                state = "awaiting_observations"
+            else:
+                state = "eligible"
+        rows.append(dict(file=path.name, issue=meta.issue, run_id=meta.run_id, status=state))
+    return pd.DataFrame(rows, columns=["file", "issue", "run_id", "status"])
+
+
+def published(archive, last_fact, inventory=None):
     # На один старт берём первый опубликованный выпуск, даже если его позже пересчитали.
     selected = {}
-    for path in (archive / "stations").glob("*.parquet"):
-        if not (archive / path.name).exists():
-            continue
-        meta = pd.read_parquet(path, columns=["issue", "published_at", "forecast_mode"]).iloc[0]
-        if meta.forecast_mode != "live" or not FIRST_ISSUE <= meta.issue <= last_fact:
-            continue
+    if inventory is None:
+        inventory = publication_inventory(archive, last_fact)
+    for name in inventory.loc[inventory.status.eq("eligible"), "file"]:
+        path = archive / "stations" / name
+        meta = pd.read_parquet(path, columns=["issue", "published_at"]).iloc[0]
         candidate = (pd.Timestamp(meta.published_at), path)
         if meta.issue not in selected or candidate < selected[meta.issue]:
             selected[meta.issue] = candidate
@@ -139,8 +160,17 @@ def main():
     last = facts.time_utc.max()
     step = ISSUE_STEP if args.mode == "replay" else HOUR
     issues = pd.date_range(FIRST_ISSUE, last, freq=step) if pd.notna(last) else pd.DatetimeIndex([], tz="UTC")
-    frames = replay(archive, issues, last) if args.mode == "replay" else published(DIRECTORY / "releases", last)
-    report(frames, facts, issues, args.output / args.mode, args.mode)
+    output = args.output / args.mode
+    if args.mode == "published":
+        releases = DIRECTORY / "releases"
+        inventory = publication_inventory(releases, last)
+        output.mkdir(parents=True, exist_ok=True)
+        inventory.to_csv(output / "publications.csv", index=False)
+        print("Live releases:", inventory.status.value_counts().to_dict())
+        frames = published(releases, last, inventory)
+    else:
+        frames = replay(archive, issues, last)
+    report(frames, facts, issues, output, args.mode)
 
 
 if __name__ == "__main__":
