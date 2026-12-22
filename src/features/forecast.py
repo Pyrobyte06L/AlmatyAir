@@ -67,6 +67,13 @@ def load_runs(kind="weather", path=None):
     paths = [path] if path is not None else sorted(directory.glob("*.parquet"))
     if not paths:
         return None
+    if kind == "cams":
+        # Старые снимки со временем скачивания без запуска нельзя выдавать за архив прогнозов.
+        import pyarrow.parquet as pq
+        required = {"init_at", "available_at", "time_utc", "pm25_cams"}
+        paths = [p for p in paths if required.issubset(pq.read_schema(p).names)]
+        if not paths:
+            return None
     df = pd.read_parquet(paths, columns=["point_id", "time_utc", "init_at", "available_at",
                                          "weather_run_id", "temp", "rh", "precip", "wind_speed",
                                          "wind_dir", "blh"] if kind == "weather" else None)
@@ -75,6 +82,9 @@ def load_runs(kind="weather", path=None):
         df["wind_sin"], df["wind_cos"] = np.sin(angle), np.cos(angle)
         df["calm"] = df.wind_speed.eq(0)
     else:
+        df = df.dropna(subset=["init_at", "available_at", "time_utc", "pm25_cams"])
+        if df.empty:
+            return None
         df["point_id"] = "center"
     return df
 
