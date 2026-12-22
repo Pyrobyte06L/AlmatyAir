@@ -102,6 +102,13 @@ def install_timer():
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"], check=True)
 
+def wait_until(wake):
+    # Во сне ноутбука системные часы идут, а time.sleep может приостанавливаться.
+    # После пробуждения заново сверяем UTC, не дожидаясь остатка часового сна.
+    while (remaining := (wake - utc_now()).total_seconds()) > 0:
+        time.sleep(min(30, remaining))
+
+
 def run_forever():
     # Режим для Docker вместо таймера systemd: обновление в начале каждого часа.
     # Обновляем только в первые 10 минут часа, иначе свежие измерения не пройдут
@@ -119,7 +126,7 @@ def run_forever():
         now = utc_now()
         wake = now.floor("h") + HOUR + pd.Timedelta(minutes=2)
         LOG.info("Next update at %s", wake)
-        time.sleep(max(1.0, (wake - now).total_seconds()))
+        wait_until(wake)
 
 
 def main():

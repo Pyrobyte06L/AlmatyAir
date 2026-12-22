@@ -28,6 +28,14 @@ class TestModel:
 
 
 class ForecastReleaseTests(unittest.TestCase):
+    def test_sleep_across_hour_uses_current_utc_after_resume(self):
+        wake = T + HOUR + pd.Timedelta(minutes=2)
+        resumed = wake + pd.Timedelta(minutes=3)
+        with patch.object(update, "utc_now", side_effect=[T, resumed]), \
+                patch.object(update.time, "sleep") as sleep:
+            update.wait_until(wake)
+        sleep.assert_called_once_with(30)
+
     def test_replay_excludes_target_values_and_late_sensor_revisions(self):
         with tempfile.TemporaryDirectory() as folder:
             archive = Path(folder) / "history.parquet"
