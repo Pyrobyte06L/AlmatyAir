@@ -183,6 +183,15 @@ def map_layer(time_utc: str | None = None, run_id: str | None = None):
     return map_at(hour, current)
 
 
+def cell_ring(lon, lat):
+    # Квадрат 500 × 500 м вокруг центра ячейки, в координатах WGS84
+    x, y = TO_METRES.transform(lon, lat)
+    return [
+        list(TO_WGS84.transform(x + dx, y + dy))
+        for dx, dy in [(-250, -250), (250, -250), (250, 250), (-250, 250), (-250, -250)]
+    ]
+
+
 @lru_cache(maxsize=4)
 def map_at(hour, current):
     data = current.frame
@@ -191,11 +200,6 @@ def map_at(hour, current):
         raise HTTPException(404, "This hour is outside the active release.")
     features = []
     for row in frame.itertuples(index=False):
-        x, y = TO_METRES.transform(row.lon, row.lat)
-        ring = [
-            list(TO_WGS84.transform(x + dx, y + dy))
-            for dx, dy in [(-250, -250), (250, -250), (250, 250), (-250, 250), (-250, -250)]
-        ]
         properties = {
             "cell_id": int(row.location_id),
             "pm25": round(float(row.pm25), 1) if pd.notna(row.pm25) else None,
@@ -204,7 +208,7 @@ def map_at(hour, current):
         }
         features.append({
             "type": "Feature",
-            "geometry": {"type": "Polygon", "coordinates": [ring]},
+            "geometry": {"type": "Polygon", "coordinates": [cell_ring(row.lon, row.lat)]},
             "properties": properties,
         })
     return {
@@ -213,7 +217,6 @@ def map_at(hour, current):
         "time_utc": hour.isoformat(),
         "features": features,
     }
-
 
 @lru_cache(maxsize=1)
 def basemap():
@@ -370,8 +373,7 @@ def evaluation_range():
 
 
 @app.get("/evaluation/images")
-def evaluation_images(target: AwareDatetime, horizon: int = Query(ge=1, le=48),
-                      view: Literal["city", "zhandosov"] = "city"):
+def evaluation_images(target: AwareDatetime, horizon: int = Query(ge=1, le=48), view: Literal["city", "zhandosov"] = "city"):
     from src.map_routing.evaluation import compare_hour, render_maps
 
     try:
@@ -385,5 +387,41 @@ def evaluation_images(target: AwareDatetime, horizon: int = Query(ge=1, le=48),
     return {"issue": issue.isoformat(), "target": hour.isoformat(), "latest": latest.isoformat(),
             "methods": methods, "weather": weather, "images": images, "metrics": metrics}
 
+@app.get("/evaluation/cells")
+def evaluation_cells(target: AwareDatetime, horizon: int = Query(ge=1, le=48)):
+    from src.map_routing.evaluation import cell_metrics, compare_hour
 
+    try:
+        hour = utc_hour(target)
+        if hour + HOUR > pd.Timestamp.now(tz="UTC"):
+            raise ValueError("Choose a completed historical hour.")
+        data, issue, latest, methods, weather = compare_hour(hour, horizon)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    def value(v):
+        return round(float(v), 1) if pd.notna(v) else None
+
+    # Ячейки без наблюдения и без прогноза не отдаём
+    data = data.dropna(subset=["observed", "forecast"], how="all")
+    features = []
+    for cell_id, row in data.iterrows():
+        observed, forecast = value(row.observed), value(row.forecast)
+        error = round(forecast - observed, 1) if observed is not None and forecast is not None else None
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Polygon", "coordinates": [cell_ring(row.lon, row.lat)]},
+            "properties": {"cell_id": int(cell_id), "observed": observed, "forecast": forecast, "error": error},
+        })
+    return {
+        "type": "FeatureCollection",
+        "issue": issue.isoformat(),
+        "target": hour.isoformat(),
+        "latest": latest.isoformat(),
+        "methods": methods,
+        "weather": weather,
+        "metrics": cell_metrics(data),
+        "features": features,
+    }
+    
 app.mount("/", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="web")
