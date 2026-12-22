@@ -372,20 +372,7 @@ def evaluation_range():
         raise HTTPException(422, str(exc)) from exc
 
 
-@app.get("/evaluation/images")
-def evaluation_images(target: AwareDatetime, horizon: int = Query(ge=1, le=48), view: Literal["city", "zhandosov"] = "city"):
-    from src.map_routing.evaluation import compare_hour, render_maps
 
-    try:
-        hour = utc_hour(target)
-        if hour + HOUR > pd.Timestamp.now(tz="UTC"):
-            raise ValueError("Choose a completed historical hour.")
-        data, issue, latest, methods, weather = compare_hour(hour, horizon)
-        images, metrics = render_maps(data, view)
-    except (FileNotFoundError, ValueError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return {"issue": issue.isoformat(), "target": hour.isoformat(), "latest": latest.isoformat(),
-            "methods": methods, "weather": weather, "images": images, "metrics": metrics}
 
 @app.get("/evaluation/cells")
 def evaluation_cells(target: AwareDatetime, horizon: int = Query(ge=1, le=48)):
@@ -424,4 +411,8 @@ def evaluation_cells(target: AwareDatetime, horizon: int = Query(ge=1, le=48)):
         "features": features,
     }
     
-app.mount("/", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="web")
+# Собранный сайт на React. В Docker он собирается вместе с образом, локально — командой npm run build
+# в папке frontend. Без сборки работает только API, а сайт для разработки запускается через npm run dev.
+SITE = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if SITE.exists():
+    app.mount("/", StaticFiles(directory=SITE, html=True), name="site")

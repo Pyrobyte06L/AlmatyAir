@@ -9,3 +9,6 @@ reports/
 docs/
 tests/
 **/__pycache__/
+# Пакеты и сборка сайта делаются внутри образа заново
+**/node_modules/
+frontend/dist/
