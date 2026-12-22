@@ -78,7 +78,7 @@ def forecast_grid(grid_path, geography_path):
     return result
 
 
-def save_release(frame, issue, kind, path=RELEASE, metadata=None, archive=None):
+def save_release(frame, issue, kind, path=RELEASE, metadata=None, archive=None, stations=None):
     issue = utc_hour(issue)
     data = frame.copy()
     if data.empty or data.location_id.ge(0).any():
@@ -108,17 +108,33 @@ def save_release(frame, issue, kind, path=RELEASE, metadata=None, archive=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, suffix=".parquet", delete=False) as output:
         temporary = Path(output.name)
+    pending = None
     try:
         data.to_parquet(temporary, index=False)
         if archive is not None:
             archive.mkdir(parents=True, exist_ok=True)
             archived = archive / f"{issue:%Y%m%dT%H}-{data.run_id.iloc[0]}.parquet"
+            if stations is not None:
+                # Записываем исходные строки M2 до переключения карты. Бэктест видит
+                # только завершённые файлы, у которых уже опубликована карта.
+                folder = archive / "stations"
+                folder.mkdir(exist_ok=True)
+                destination = folder / archived.name
+                with NamedTemporaryFile(dir=folder, suffix=".pending", delete=False) as output:
+                    pending = Path(output.name)
+                snapshot = stations.drop(columns="reasons", errors="ignore").assign(
+                    run_id=data.run_id.iloc[0], grid_id=data.grid_id.iloc[0], **metadata)
+                snapshot.to_parquet(pending, index=False)
             try:
                 archived.hardlink_to(temporary)
             except FileExistsError:
                 pass
         temporary.replace(path)
+        if pending is not None:
+            pending.replace(destination)
     finally:
+        if pending is not None and temporary.exists():
+            pending.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
     print(f"{kind}: {len(signatures)} cells, {data.time_utc.nunique()} hours, release {data.run_id.iloc[0]}")
 

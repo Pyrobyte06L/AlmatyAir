@@ -1,6 +1,8 @@
 """Получение почасового выпуска моделей и публикация на карте."""
 
 import argparse
+import hashlib
+import io
 from pathlib import Path
 
 import joblib
@@ -10,7 +12,7 @@ import pandas as pd
 from src import config
 from src.collectors.osm import STATIC
 from src.collectors.weather import PARAMS as WEATHER_PARAMS, fetch, unpack
-from src.features.forecast import Builder, GRID, load_runs
+from src.features.forecast import Builder, GRID, WEATHER, load_runs
 from src.map_routing.observations import RECENT, atomic_parquet, default_archive, read_network
 from src.map_routing.release import DIRECTORY, HOUR, demo_cells, save_release, utc_hour
 from src.map_routing.team_artifacts import GEOGRAPHY, import_team
@@ -64,26 +66,44 @@ def train_demo(path):
     print(f"Saved {DEMO}", flush=True)
 
 
+class InsufficientObservations(ValueError):
+    """На момент выпуска ещё не набралось трёх свежих станций."""
+
+
 def observations(path, issue, published, sources, recent_path=RECENT):
     history = read_network(path)
-    if recent_path.exists():
-        recent = pd.read_parquet(recent_path)
-        recent = recent[recent.available_at.le(published) & recent.pm25.notna()]
-        recent = recent[["time_utc", "location_id", "pm25"]]
-    else:
-        recent = history.iloc[:0]
-    facts = pd.concat([history, recent], ignore_index=True)
+    recent = pd.read_parquet(recent_path) if recent_path.exists() else None
+    return observation_slice(history, recent, issue, published, sources)
+
+
+def observation_slice(history, recent, issue, published, sources):
+    # Один и тот же срез для сервиса и повторов по заранее прочитанному журналу.
+    frames = [history[history.time_utc.ge(issue - 168 * HOUR)]]
+    if recent is not None:
+        known = recent[recent.time_utc.ge(issue - 168 * HOUR) & recent.available_at.le(published)
+                       & recent.pm25.notna()]
+        frames.append(known.sort_values("available_at", kind="stable")[["time_utc", "location_id", "pm25"]])
+    facts = pd.concat(frames, ignore_index=True)
     closed = min(issue, published.floor("h"))
-    facts = facts[facts.time_utc.ge(issue - 168 * HOUR) & facts.time_utc.lt(closed)
-                  & facts.location_id.isin(sources)]
+    facts = facts[facts.time_utc.lt(closed) & facts.location_id.isin(sources)]
     facts = facts.drop_duplicates(["time_utc", "location_id"], keep="last")
     latest = facts.dropna(subset=["pm25"]).groupby("location_id").time_utc.max()
     fresh = latest[latest.ge(issue - MAX_OBSERVATION_AGE)].index
     if len(fresh) < 3:
-        raise ValueError("Insufficient fresh AirGradient observations for a forecast. Run observations first.")
+        raise InsufficientObservations("Insufficient fresh AirGradient observations for a forecast. Run observations first.")
     values = wide(facts).reindex(columns=sources)
     values.loc[:, values.columns.difference(fresh)] = np.nan
     return values, latest.max()
+
+
+def complete_weather(runs, issue, cutoff):
+    expected = pd.MultiIndex.from_product(
+        [config.WEATHER_POINTS, pd.date_range(issue, periods=49, freq="h")],
+        names=["point_id", "time_utc"],
+    )
+    known = runs[runs.available_at.between(issue - 12 * HOUR, cutoff)]
+    usable = known.dropna(subset=WEATHER[:-1])
+    return expected.isin(usable.set_index(["point_id", "time_utc"]).index).all()
 
 
 def capture_weather(run, *, attempts=5, timeout=60):
@@ -118,14 +138,16 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *,
     else:
         issue = cutoff.ceil("h") if next_hour else cutoff.floor("h")
     input_cutoff = issue + ISSUE_DELAY if replay else min(cutoff, issue + ISSUE_DELAY)
+    model_path = DEMO if demo else config.ARTIFACTS_DIR / f"{config.SERVICE_FORECAST}.joblib"
+    # Хешируем именно те байты, из которых загрузили модель.
+    payload = model_path.read_bytes()
+    hourly = joblib.load(io.BytesIO(payload))
     if demo:
-        hourly = joblib.load(DEMO)
         geo = demo_geography()
         mapping = dict(sources=hourly["sources"], model=None)
         weather = None
     else:
         # Модель для сервиса выбирается в config.SERVICE_FORECAST (см. проверку forecast_backtest)
-        hourly = joblib.load(config.ARTIFACTS_DIR / f"{config.SERVICE_FORECAST}.joblib")
         geo = pd.read_parquet(GEOGRAPHY).set_index("location_id")
         mapping = joblib.load(config.ARTIFACTS_DIR / "mapping.joblib")
         # Используем только явно предоставленные выпуски в формате models.
@@ -147,6 +169,9 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *,
         raise ValueError("The forecast must have spatial estimates for all 49 hours.")
     grid = grid.join(geo[["lat", "lon"]], on="location_id", validate="m:1")
     metadata = {
+        "input_cutoff": input_cutoff.isoformat(),
+        "model_file": model_path.name,
+        "model_sha256": hashlib.sha256(payload).hexdigest(),
         "model": hourly["selected"],
         "model_source": "local_e3" if demo else "team",
         "geography_source": geo["source"].iloc[0] if "source" in geo else "local_grid",
@@ -156,7 +181,10 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *,
         "latest_observation": latest.isoformat(),
         "weather_runs": ",".join(sorted(stations.weather_run_id.dropna().unique())),
     }
-    save_release(grid, issue, "forecast", metadata=metadata, archive=archive)
+    if not replay and not demo and archive is None:
+        archive = DIRECTORY / "releases"
+    save_release(grid, issue, "forecast", metadata=metadata, archive=archive,
+                 stations=None if replay or demo else stations)
 
 
 def main():

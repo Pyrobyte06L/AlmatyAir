@@ -23,7 +23,7 @@ On Linux, the containers write files as UID 1000. If `id -u` shows a different n
 | `data/processed/`, `artifacts/*.joblib` | Prepared tables, street graphs and trained models | Runtime archive in Google Drive |
 | `data/raw/`, `artifacts/training/`, `artifacts/mlflow/`, `frontend/node_modules/`, `frontend/dist/` | Raw API caches, training caches, MLflow runs, npm packages and the site build | Not shared, rebuilt locally |
 
-Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py`. `python -m src.models.forecast_final` retrains E6 on all data (`hourly_final.joblib`). On 13–19 December 2026 it was slightly less accurate than the validated model, so the service keeps `hourly` (`python -m src.models.forecast_backtest`, results in `reports/figures/backtest_by_*.csv`).
+Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py`. `python -m src.models.forecast_final` retrains E6 on all data (`hourly_final.joblib`). The original December comparison in `reports/figures/backtest_by_*.csv` used revised observations and E6-only rows. Those historical figures do not measure live performance. See the station backtest below.
 
 ## Frontend development
 
@@ -300,6 +300,38 @@ hours from its saved checkpoint (or the end of the local observation archive
 on first use). It retrieves up to seven days of backlog per run and retries a
 failed window on the next successful live refresh. Recovered measurements keep
 their actual download time. Hours absent from OpenAQ remain missing.
+
+### Station backtest
+
+Run from the repository root with local data. Both commands work offline.
+
+```sh
+python -m src.models.forecast_backtest --mode replay
+python -m src.models.forecast_backtest --mode published
+```
+
+* **replay** compares persistence, `hourly` and `hourly_final` every six hours
+  at horizons 0, 1, 3, 6, 12, 24 and 48. The cutoff is issue + 10 minutes.
+  Only pre-evaluation history is assumed available. Later observations require
+  a recorded download time. At least three stations must have data from the
+  previous six hours. Missing or incomplete local IFS runs allow fallback.
+  A real publication can have an earlier cutoff.
+* **published** reads the first archived live station forecast per UTC issue
+  without loading weights. Each new live map gets a matching Parquet file in
+  `data/processed/map_routing/releases/stations/` with the same name, run and
+  grid IDs, timestamps, model filename and SHA-256, weather provenance, method
+  and PM2.5 for every station and horizon (0–48). Demo and replay runs are
+  excluded. Older maps cannot recover these values. Preserve both directories.
+
+Reports go to `reports/figures/backtest/<mode>/` (override the root with
+`--output`). `issues.csv` lists scheduled starts since 13 December 2026 UTC
+through the last observed hour. Unavailable includes hours before station
+logging began. With no eligible issues only this file is written.
+`by_h.csv` and `by_period.csv` count all station slots for eligible starts
+through the last observed hour, including missing predictions. Coverage and
+method shares use all slots. MAE, RMSE and bias use the `n` pairs with a
+prediction and a measurement. Later revisions can change scores. Replay also
+writes `paired_by_h.csv` restricted to common pairs across all three models.
 
 ### Historical forecast evaluation
 

@@ -13,8 +13,8 @@ import pandas as pd
 import requests
 
 from src import config
-from src.features.forecast import WEATHER, load_runs
-from src.map_routing.forecast import ISSUE_DELAY, capture_weather, publish
+from src.features.forecast import load_runs
+from src.map_routing.forecast import ISSUE_DELAY, capture_weather, complete_weather, publish
 from src.map_routing.observations import backfill, collect_recent, default_archive
 from src.map_routing.release import DIRECTORY, HOUR
 
@@ -29,18 +29,12 @@ def utc_now():
 
 def latest_weather(issue):
     # ECMWF IFS: циклы 00/06/12/18 UTC становятся доступны с задержкой.
-    expected = pd.MultiIndex.from_product(
-        [config.WEATHER_POINTS, pd.date_range(issue, periods=49, freq="h")],
-        names=["point_id", "time_utc"],
-    )
     for init in pd.date_range(end=issue.floor("6h"), periods=4, freq="6h")[::-1]:
         try:
             path = capture_weather(init, attempts=1, timeout=15)
             runs = load_runs(path=path)
             cutoff = min(utc_now(), issue + ISSUE_DELAY)
-            known = runs[runs.available_at.between(issue - 12 * HOUR, cutoff)]
-            usable = known.dropna(subset=WEATHER[:-1])
-            if expected.isin(usable.set_index(["point_id", "time_utc"]).index).all():
+            if complete_weather(runs, issue, cutoff):
                 return path
             LOG.info("ECMWF IFS %s has incomplete or late inputs for %s", init, issue)
         except (requests.RequestException, RuntimeError, ValueError) as exc:
