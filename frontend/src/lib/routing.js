@@ -17,4 +17,6 @@ export function formatDuration(seconds) {
 export const ROUTE_STYLES = {
   recommended: { color: "#0369a1", weight: 6, opacity: 0.95 },
   shortest: { color: "#334155", weight: 5, opacity: 0.9, dashArray: "8 8" },
+  // кратчайший маршрут, который не попал в заданную длину: только для сравнения
+  outside: { color: "#94a3b8", weight: 5, opacity: 0.9, dashArray: "2 8" },
 };

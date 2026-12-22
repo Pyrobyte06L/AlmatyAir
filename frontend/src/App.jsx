@@ -26,6 +26,7 @@ export default function App() {
   const [points, setPoints] = useState({});
   const [picking, setPicking] = useState(null);
   const [routes, setRoutes] = useState([]);
+  const [routeMode, setRouteMode] = useState("ab"); // "ab" — из A в B, "loop" — круг
 
   // Метаданные активного выпуска прогноза. Вызываем снова, если вышел новый выпуск
   const loadHealth = useCallback(() => {
@@ -60,7 +61,8 @@ export default function App() {
     const next = { ...points, [picking]: point };
     setPoints(next);
     setRoutes([]);
-    setPicking(!next.a ? "a" : !next.b ? "b" : null);
+    // В режиме круга нужна только точка A
+    setPicking(!next.a ? "a" : routeMode === "ab" && !next.b ? "b" : null);
   }
 
   function resetRoute() {
@@ -69,10 +71,17 @@ export default function App() {
     setPicking("a");
   }
 
+  function changeRouteMode(mode) {
+    setRouteMode(mode);
+    setRoutes([]);
+    setPicking(!points.a ? "a" : mode === "ab" && !points.b ? "b" : null);
+  }
+
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-background text-foreground">
       {health && (
-        <MapView bounds={health.map_bounds} layer={layer} points={points} routes={routes}
+        <MapView bounds={health.map_bounds} layer={layer}
+          points={routeMode === "loop" ? { a: points.a } : points} routes={routes}
           picking={tab === "route" ? picking : null} onMapClick={handleMapClick} />
       )}
 
@@ -109,7 +118,8 @@ export default function App() {
               <MapPanel health={health} hour={hour} onHourChange={setHour} layer={layer} />
             </TabsContent>
             <TabsContent value="route" className="min-h-0 flex-1 overflow-y-auto pt-2">
-              <RoutePanel health={health} points={points} picking={picking} onPick={setPicking} onReset={resetRoute}
+              <RoutePanel health={health} mode={routeMode} onModeChange={changeRouteMode}
+                points={points} picking={picking} onPick={setPicking} onReset={resetRoute}
                 onRoutes={setRoutes} onHourChange={setHour} onReleaseChanged={loadHealth} />
             </TabsContent>
             {TABS.filter((t) => t.soon).map((t) => (
