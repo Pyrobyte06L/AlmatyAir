@@ -132,6 +132,28 @@ View runs locally with
 This is a training database, **not** the updater's publication database.
 See [reports/figures](reports/figures) for tracked comparisons and plots.
 
+### M4 station diagnostics
+
+Use the matching `artifacts/faults.joblib` bundle (schema 2) or regenerate it
+with `python -m src.models.faults`. The legacy four-feature estimator lacks
+thresholds. Run from the repository root with local AirGradient data.
+
+```python
+from src.models.faults import detect, fresh_values
+
+values = fresh_values()
+if values is not None:
+    flags = detect(values)
+    print(flags[flags.flagged | flags.reference_flagged].tail(20))
+```
+
+Each row covers one station and UTC day with at least 12 paired hours.
+The primary flag targets spikes, persistent offsets and flat signals.
+The reference flag preserves the previous six-feature detector for review.
+A score is an anomaly ranking, not a probability. Keep both flags separate
+and review raw readings before excluding sensors. See the
+[M4 evaluation](docs/m4-fault-detection.md) for transfer limits on KBTU.
+
 ### Forecast contract
 
 `src.models.inference.batch(issue, observations, geography, weather, cams=None)`
