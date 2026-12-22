@@ -1,80 +1,146 @@
-# Честная проверка финальной модели прогноза на неделе, которую не видела ни одна модель.
-# Обе модели (hourly — обучена до 31.08, hourly_final — до 12.12 14:00 UTC) прогнозируют 13–19 декабря,
-# сравниваем с фактом AirGradient по горизонтам и по времени суток. Базовая линия — «как сейчас» (E0).
-# Перед запуском: python -m src.map_routing.observations --hours 168  (факты за последнюю неделю)
-# Запуск: python -m src.models.forecast_backtest
-# Выход: reports/figures/backtest_by_h.csv, reports/figures/backtest_by_period.csv
+# Сравниваем прогнозы по станциям с последними известными фактами после обучения.
+# Вход — локальные журналы, выход — метрики и покрытие в CSV отдельно для каждого режима.
+# Запуск: python -m src.models.forecast_backtest --mode replay (или published).
+
+import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from src import config as c
+from src.features.forecast import load_runs
 from src.features.time_periods import period_at
-from src.map_routing.evaluation import replay_weather, target_observations
-from src.map_routing.observations import default_archive
+from src.map_routing.evaluation import target_observations
+from src.map_routing.forecast import ISSUE_DELAY, InsufficientObservations, complete_weather, observation_slice
+from src.map_routing.observations import RECENT, default_archive, read_network
+from src.map_routing.release import DIRECTORY, HOUR
 from src.map_routing.team_artifacts import GEOGRAPHY
 from src.models.inference import infer, load, make_builder
 
-FIRST_ISSUE = pd.Timestamp("2026-12-13T00:00Z")  # первый выпуск после конца обучения финальной модели
-ISSUE_STEP = pd.Timedelta(hours=6)
-HORIZONS = [1, 3, 6, 12, 24, 48]
-HOUR = pd.Timedelta(hours=1)
-HISTORY = 336 * HOUR  # две недели истории перед выпуском хватает для всех лагов
+FIRST_ISSUE = pd.Timestamp("2026-12-13T00:00Z")
+ISSUE_STEP = 6 * HOUR
+HORIZONS = [0, 1, 3, 6, 12, 24, 48]
+KEYS = ["issue", "location_id", "h"]
 
 
-def score(group):
-    # Ошибки по одним и тем же станциям и часам для всех моделей
-    error = group.pred - group.fact
-    return pd.Series(dict(n=len(group), mae=error.abs().mean(),
-                          rmse=np.sqrt((error ** 2).mean()), bias=error.mean()))
+def known_weather(issue, directory=DIRECTORY):
+    # Только локальные загрузки updater. Восстановленные IFS с условным лагом +6 ч не подходят.
+    cutoff = issue + ISSUE_DELAY
+    for init in pd.date_range(end=issue.floor("6h"), periods=4, freq="6h")[::-1]:
+        path = directory / f"ifs_{init:%Y%m%d%H}.parquet"
+        if path.exists():
+            runs = load_runs(path=path)
+            if complete_weather(runs, issue, cutoff):
+                return runs[runs.available_at.le(cutoff)]
+    return None
+
+
+def replay(archive, issues, last_fact):
+    geo = pd.read_parquet(GEOGRAPHY).set_index("location_id")
+    history = read_network(archive)
+    sources = sorted(set(history.location_id).intersection(geo.index).union(load("mapping")["sources"]))
+    # После начала проверки принимаем только версии с известным временем загрузки.
+    history = history[history.time_utc.between(FIRST_ISSUE - 168 * HOUR, FIRST_ISSUE, inclusive="left")]
+    recent = pd.read_parquet(RECENT) if RECENT.exists() else None
+    bundles = {name: load(name) for name in ("hourly", "hourly_final")}
+    for issue in issues:
+        try:
+            past, _ = observation_slice(history, recent, issue, issue + ISSUE_DELAY, sources)
+        except InsufficientObservations:
+            continue
+        _, builder = make_builder(issue, past, geo, known_weather(issue))
+        origin = builder.values.index[-1:]
+        for h in HORIZONS:
+            if issue + h * HOUR > last_fact:
+                continue
+            x, _, _, valid = builder.rows(origin, h, metadata=True)
+            frame = pd.DataFrame(dict(issue=issue, location_id=past.columns, h=h, time_utc=valid[0]))
+            last = x["last"].to_numpy()
+            yield frame.assign(model="E0", pred=last, method=np.where(np.isfinite(last), "E0", "missing"))
+            for name, bundle in bundles.items():
+                pred, method, _ = infer(bundle, x)
+                yield frame.assign(model=name, pred=pred, method=method)
+
+
+def published(archive, last_fact):
+    # На один старт берём первый опубликованный выпуск, даже если его позже пересчитали.
+    selected = {}
+    for path in (archive / "stations").glob("*.parquet"):
+        if not (archive / path.name).exists():
+            continue
+        meta = pd.read_parquet(path, columns=["issue", "published_at", "forecast_mode"]).iloc[0]
+        if meta.forecast_mode != "live" or not FIRST_ISSUE <= meta.issue <= last_fact:
+            continue
+        candidate = (pd.Timestamp(meta.published_at), path)
+        if meta.issue not in selected or candidate < selected[meta.issue]:
+            selected[meta.issue] = candidate
+    for issue in sorted(selected):
+        _, path = selected[issue]
+        frame = pd.read_parquet(path, columns=KEYS + ["time_utc", "pm25", "method", "run_id",
+                                                     "model_file", "model_sha256", "grid_id"])
+        frame = frame[frame.time_utc.le(last_fact)].copy()
+        frame["model"] = frame.model_file + "@" + frame.model_sha256.str[:12]
+        yield frame.rename(columns={"pm25": "pred"})
+
+
+def score(data, dimension):
+    # Знаменатель покрытия включает все станции выпуска, даже без целевого измерения.
+    error = data.pred - data.fact
+    rows = data.assign(error=error, absolute=error.abs(), squared=error ** 2)
+    groups = rows.groupby(["model", dimension])
+    result = groups.agg(issues=("issue", "nunique"), slots=("issue", "size"),
+                        facts=("fact", "count"), forecasts=("pred", "count"), n=("error", "count"),
+                        mae=("absolute", "mean"), rmse=("squared", "mean"), bias=("error", "mean"))
+    result["rmse"] = np.sqrt(result.rmse)
+    result["coverage"] = result.forecasts / result.slots
+    shares = groups.method.value_counts(normalize=True).unstack(fill_value=0) if len(data) else {}
+    for method in ["E6", "E3", "E0", "missing"]:
+        result[f"share_{method}"] = shares.get(method, 0.)
+    return result.reset_index()
+
+
+def report(frames, facts, issues, directory, mode):
+    directory.mkdir(parents=True, exist_ok=True)
+    frames = list(frames)
+    starts = pd.DataFrame({"issue": issues})
+    data = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=KEYS + ["model"])
+    starts["available"] = starts.issue.isin(data.issue)
+    if mode == "published" and frames:
+        starts = starts.merge(data[["issue", "run_id", "grid_id", "model"]].drop_duplicates(),
+                              how="left", validate="1:1")
+    starts.to_csv(directory / "issues.csv", index=False)
+    print(f"{mode}: {starts.available.sum()}/{len(starts)} available issues")
+    if data.empty:
+        print("No eligible station forecasts.")
+        for name in ("by_h", "by_period", "paired_by_h"):
+            (directory / f"{name}.csv").unlink(missing_ok=True)
+        return
+
+    data = data.merge(facts.rename(columns={"pm25": "fact"}), on=["time_utc", "location_id"],
+                      how="left", validate="m:1")
+    data["period"] = period_at(data.time_utc)
+    by_h = score(data, "h")
+    by_h.to_csv(directory / "by_h.csv", index=False)
+    score(data, "period").to_csv(directory / "by_period.csv", index=False)
+    if mode == "replay":
+        common = data.groupby(KEYS).pred.transform("count").eq(data.model.nunique()) & data.fact.notna()
+        score(data[common], "h").to_csv(directory / "paired_by_h.csv", index=False)
+    print(by_h.round(4).to_string(index=False))
 
 
 def main():
-    facts = target_observations(default_archive())
-    wide = facts.pivot(index="time_utc", columns="location_id", values="pm25")
-    geo = pd.read_parquet(GEOGRAPHY).set_index("location_id")
-    wide = wide.reindex(columns=sorted(set(wide.columns) & set(geo.index)))
-    last_fact = wide.index.max()
-    bundles = {"E6 old (to 31.08)": load("hourly"), "E6 final (to 12.12)": load("hourly_final")}
-    issues = pd.date_range(FIRST_ISSUE, last_fact - max(HORIZONS) * HOUR, freq=ISSUE_STEP)
-    print(f"Facts until {last_fact}, {len(issues)} issues from {issues[0]} to {issues[-1]}", flush=True)
-
-    rows = []
-    for issue in issues:
-        weather = replay_weather(issue)
-        # Вход модели — только факты строго до момента выпуска
-        past = wide[(wide.index < issue) & (wide.index >= issue - HISTORY)]
-        _, builder = make_builder(issue, past, geo, weather)
-        origin = builder.values.index[-1:]
-        for h in HORIZONS:
-            x, _, _, valid = builder.rows(origin, h, metadata=True)
-            target = valid[0]
-            fact = wide.loc[target].to_numpy() if target in wide.index else np.full(len(x), np.nan)
-            frame = pd.DataFrame(dict(h=h, time_utc=target, fact=fact))
-            frame["E0 (as now)"] = x["last"].to_numpy()  # последнее известное значение
-            for name, bundle in bundles.items():
-                pred, method, _ = infer(bundle, x)
-                frame[name] = np.where(method == "E6", pred, np.nan)  # только сама E6, без резервной E3
-            rows.append(frame)
-        print(f"{issue}: done", flush=True)
-
-    data = pd.concat(rows, ignore_index=True)
-    models = ["E0 (as now)", *bundles]
-    # Только строки, где есть факт и прогнозы всех моделей: сравнение парное
-    data = data.dropna(subset=["fact", *models])
-    data["period"] = period_at(data.time_utc)
-    long = data.melt(id_vars=["h", "period", "fact"], value_vars=models, var_name="model", value_name="pred")
-
-    by_h = long.groupby(["model", "h"]).apply(score).reset_index()
-    by_period = long.groupby(["model", "period"]).apply(score).reset_index()
-    by_h.to_csv(c.FIGURES_DIR / "backtest_by_h.csv", index=False)
-    by_period.to_csv(c.FIGURES_DIR / "backtest_by_period.csv", index=False)
-    pd.set_option("display.width", 200)
-    print("\nError by horizon, µg/m³:")
-    print(by_h.pivot(index="h", columns="model", values=["mae", "rmse", "bias"]).round(2).to_string())
-    print("\nError by time of day, all horizons, µg/m³:")
-    print(by_period.pivot(index="period", columns="model", values=["mae", "rmse", "bias"]).round(2).to_string())
-    print(f"\nPaired rows: {len(data)}")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["replay", "published"], default="replay")
+    parser.add_argument("--output", type=Path, default=c.FIGURES_DIR / "backtest")
+    args = parser.parse_args()
+    archive = default_archive()
+    facts = target_observations(archive)
+    last = facts.time_utc.max()
+    step = ISSUE_STEP if args.mode == "replay" else HOUR
+    issues = pd.date_range(FIRST_ISSUE, last, freq=step) if pd.notna(last) else pd.DatetimeIndex([], tz="UTC")
+    frames = replay(archive, issues, last) if args.mode == "replay" else published(DIRECTORY / "releases", last)
+    report(frames, facts, issues, args.output / args.mode, args.mode)
 
 
 if __name__ == "__main__":
