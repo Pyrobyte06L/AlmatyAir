@@ -15,11 +15,12 @@ import requests
 from src import config
 from src.features.forecast import WEATHER, load_runs
 from src.map_routing.forecast import ISSUE_DELAY, capture_weather, publish
-from src.map_routing.observations import collect_recent, default_archive
+from src.map_routing.observations import backfill, collect_recent, default_archive
 from src.map_routing.release import DIRECTORY, HOUR
 
 LOG = logging.getLogger(__name__)
 UNIT = "almatyair-forecast"
+LIVE_HOURS = 12
 
 
 def utc_now():
@@ -58,16 +59,27 @@ def update():
 
         issue = utc_now().floor("h")
         archive = default_archive()
+        locations = config.PROCESSED_DIR / "locations.parquet"
         LOG.info("Updating forecast for %s", issue)
         try:
-            collect_recent(archive, config.PROCESSED_DIR / "locations.parquet", issue, hours=12)
+            collect_recent(archive, locations, issue, hours=LIVE_HOURS)
         except (requests.RequestException, RuntimeError) as exc:
             LOG.warning("AirGradient refresh failed: %s. Checking cached observations.", exc)
-        weather = latest_weather(issue)
-        LOG.info("Weather file: %s", weather.name if weather else "none, using E3")
-        if utc_now().floor("h") != issue:
-            raise RuntimeError("Update exceeded its hour. The active release was retained.")
-        publish(archive, live_issue=issue, weather_path=weather, archive=DIRECTORY / "releases")
+            refreshed = False
+        else:
+            refreshed = True
+        try:
+            weather = latest_weather(issue)
+            LOG.info("Weather file: %s", weather.name if weather else "none, using E3")
+            if utc_now().floor("h") != issue:
+                raise RuntimeError("Update exceeded its hour. The active release was retained.")
+            publish(archive, live_issue=issue, weather_path=weather, archive=DIRECTORY / "releases")
+        finally:
+            if refreshed:
+                try:
+                    backfill(archive, locations, issue, LIVE_HOURS)
+                except (requests.RequestException, RuntimeError) as exc:
+                    LOG.warning("AirGradient backfill failed and will be retried: %s", exc)
 
 
 def systemd_path(path):

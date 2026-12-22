@@ -12,6 +12,7 @@ from src.collectors.osm import STATIC
 from src.features.forecast import WEATHER
 from src.map_routing import api, team_artifacts, update
 from src.map_routing.forecast import ISSUE_DELAY, observations
+from src.map_routing import observations as collection
 from src.map_routing.release import HOUR, save_release
 from src.models.inference import hourly_grid
 
@@ -80,6 +81,48 @@ class ForecastReleaseTests(unittest.TestCase):
             self.assertEqual(collect.call_args.args[2], T)
             self.assertEqual(publish.call_args.kwargs,
                              dict(live_issue=T, weather_path=weather, archive=path / "releases"))
+
+    def test_update_publishes_before_backfill(self):
+        with tempfile.TemporaryDirectory() as folder:
+            steps = []
+            weather = Path(folder) / "ifs.parquet"
+            with patch.object(update, "DIRECTORY", Path(folder)), patch.object(
+                update, "utc_now", return_value=T
+            ), patch.object(update, "latest_weather", return_value=weather), patch.object(
+                update, "collect_recent", side_effect=lambda *a, **kw: steps.append("live")
+            ), patch.object(update, "publish", side_effect=lambda *a, **kw: steps.append("publish")), patch.object(
+                update, "backfill", side_effect=lambda *a: steps.append("backfill")
+            ):
+                update.update()
+            self.assertEqual(steps, ["live", "publish", "backfill"])
+
+    def test_backfill_resumes_failed_window_and_preserves_download_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            archive, catalog, recent = [path / name for name in ("history.parquet", "stations.parquet", "recent.parquet")]
+            issue = pd.Timestamp.now(tz="UTC").floor("h")
+            last_archive_hour = issue - 24 * HOUR
+            pd.DataFrame(dict(time_utc=[last_archive_hour], location_id=[1], pm25=[10.], period=["network"])).to_parquet(archive)
+            pd.DataFrame(dict(location_id=[1], pm25_sensor_id=[101])).to_parquet(catalog)
+            pd.DataFrame(dict(time_utc=[issue - 2 * HOUR], location_id=[1], pm25=[20.], available_at=[issue])).to_parquet(recent)
+            gap_hours = pd.date_range(last_archive_hour + HOUR, issue - 13 * HOUR, freq="h")
+            downloaded = pd.DataFrame(dict(time_utc=gap_hours, value=30., coverage_pct=100.))
+            with patch.object(collection, "DIRECTORY", path), patch.object(collection, "RECENT", recent), patch.object(
+                collection.config, "OPENAQ_API_KEY", "test"
+            ), patch.object(collection, "fetch_hours", side_effect=[RuntimeError("Temporary failure"), downloaded]) as fetch:
+                with self.assertRaisesRegex(RuntimeError, "Temporary failure"):
+                    collection.backfill(archive, catalog, issue, 12)
+                self.assertFalse((path / "observations_checkpoint.parquet").exists())
+                collection.backfill(archive, catalog, issue, 12)
+                collection.backfill(archive, catalog, issue + HOUR, 12)
+
+            self.assertEqual(fetch.call_count, 2)
+            fetch.assert_called_with(101, last_archive_hour, issue - 12 * HOUR)
+            saved = pd.read_parquet(recent)
+            recovered = saved[saved.time_utc.isin(gap_hours)]
+            self.assertEqual(set(recovered.time_utc), set(gap_hours))
+            self.assertTrue(recovered.available_at.ge(issue).all())
+            self.assertIn(issue - 2 * HOUR, set(saved.time_utc))
 
     def test_archive_matches_the_active_release_and_survives_the_next_one(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -278,6 +278,12 @@ freshness check. The job writes its inputs and result to the systemd journal.
 Only one updater can run at a time. On systems without systemd, run or schedule
 `python -m src.map_routing.update` directly.
 
+After the live publication attempt, the updater catches up on older AirGradient
+hours from its saved checkpoint (or the end of the local observation archive
+on first use). It retrieves up to seven days of backlog per run and retries a
+failed window on the next successful live refresh. Recovered measurements keep
+their actual download time. Hours absent from OpenAQ remain missing.
+
 ### Historical forecast evaluation
 
 Open [Forecast evaluation](http://127.0.0.1:8088/evaluation.html) from the local

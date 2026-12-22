@@ -32,7 +32,7 @@ def atomic_parquet(frame, dest):
         path.unlink(missing_ok=True)
 
 
-def collect_recent(archive, locations, end, hours):
+def collect_recent(archive, locations, end, hours, *, allow_empty=False):
     source = read_network(archive)
     catalog = pd.read_parquet(locations).set_index("location_id")
     ids = source.location_id.unique()
@@ -61,6 +61,9 @@ def collect_recent(archive, locations, end, hours):
 
     current = pd.concat(chunks, ignore_index=True)
     if current.pm25.notna().sum() == 0:
+        if allow_empty:
+            print(f"No usable AirGradient observations between {start} and {end}.", flush=True)
+            return
         raise RuntimeError("OpenAQ returned no usable observations in this window.")
     if RECENT.exists():
         current = pd.concat([pd.read_parquet(RECENT), current], ignore_index=True)
@@ -71,6 +74,27 @@ def collect_recent(archive, locations, end, hours):
     current = current[current.pm25.ne(previous)]
     atomic_parquet(current, RECENT)
     print(f"Latest usable observation: {current.loc[current.pm25.notna(), 'time_utc'].max()}", flush=True)
+
+
+def backfill(archive, locations, issue, live_hours):
+    checkpoint = DIRECTORY / "observations_checkpoint.parquet"
+    if checkpoint.exists():
+        start = pd.read_parquet(checkpoint).next_hour.item()
+    else:
+        # Начинаем с обучающего архива: свежий кэш может уже содержать разрывы.
+        last = read_network(archive).dropna(subset=["pm25"]).time_utc.max()
+        start = last + HOUR if pd.notna(last) else issue - live_hours * HOUR
+
+    live_start = issue - live_hours * HOUR
+    if start < live_start:
+        end = min(live_start, start + 168 * HOUR)
+        collect_recent(archive, locations, end, hours=int((end - start) / HOUR), allow_empty=True)
+        start = end
+
+    if start >= live_start:
+        # Повторно проверяем последние часы: OpenAQ публикует их с задержкой.
+        start = max(start, issue - (live_hours // 2) * HOUR)
+    atomic_parquet(pd.DataFrame({"next_hour": [start]}), checkpoint)
 
 
 def default_archive():
