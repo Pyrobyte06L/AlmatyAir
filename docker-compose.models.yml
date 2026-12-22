@@ -1,0 +1,49 @@
+name: almatyair-models
+
+x-model-service: &model-service
+  image: almatyair-models
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  env_file:
+    - path: .env.models
+      required: false
+  environment:
+    ALMATYAIR_MODELS: "1"
+    MLFLOW_DISABLE_TELEMETRY: "true"
+    OMP_NUM_THREADS: "3"
+    OPENBLAS_NUM_THREADS: "1"
+  restart: unless-stopped
+
+services:
+  updater:
+    <<: *model-service
+    build: .
+    network_mode: none
+    command: ["python", "-m", "src.map_routing.model_variants", "--loop"]
+    volumes:
+      - ./data:/app/data:ro,z
+      - ./artifacts:/app/artifacts:ro,z
+      - ./data/processed/map_routing_models:/app/model-output:z
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /app/model-output/$${FORECAST_VARIANT:-district}/release.parquet"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  web:
+    <<: *model-service
+    pull_policy: never
+    depends_on:
+      updater:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8089:8088"
+    volumes:
+      - ./data:/app/data:ro,z
+      - ./artifacts:/app/artifacts:ro,z
+      - ./data/processed/map_routing_models:/app/model-output:ro,z
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8088/health', timeout=5).close()"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 15s

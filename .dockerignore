@@ -1,5 +1,9 @@
 # Данные, модели и ключи в образ не попадают: они подключаются при запуске
 .env
+.env.models
+.venv/
+*.tar.gz
+*.zip
 data/
 artifacts/
 artifacts-from-teammate/

@@ -582,7 +582,8 @@ async function configureRelease(release) {
   activeRelease = release;
   if (release.kind === "forecast") {
     const headline = release.forecast_mode === "replay" ? "Forecast replay" : "Forecast";
-    const model = release.model_source === "local_e3" ? "local LightGBM E3"
+    const model = release.forecast_variant ? `Experimental · ${release.model}${/\bE[03]\b/.test(release.methods) ? " (fallback active)" : ""}`
+      : release.model_source === "local_e3" ? "local LightGBM E3"
       : release.methods ? release.methods.replaceAll(",", " / ") : "Team model";
     const stamp = release.forecast_mode === "live" ? release.published_at : release.issue;
     const date = hours.format(new Date(stamp));

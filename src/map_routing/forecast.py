@@ -133,22 +133,32 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *,
         if weather is not None:
             weather = weather[weather.available_at.le(input_cutoff)]
 
+    values, latest = station_inputs(path, issue, input_cutoff, geo, mapping)
+    stations, grid = hourly_grid(issue, values, geo, weather, hourly=hourly, mapping=mapping)
+    publish_grid(stations, grid, geo, issue, latest, replay, hourly["selected"],
+                 "local_e3" if demo else "team", archive)
+
+
+def station_inputs(path, issue, input_cutoff, geo, mapping):
     available = read_network(path).location_id.unique()
     required = set(mapping["sources"])
     sources = sorted(set(available).intersection(geo.index).union(required))
     missing = required - set(geo.index)
     if missing:
         raise ValueError(f"Geography is missing {len(missing)} AirGradient locations.")
-    values, latest = observations(path, issue, input_cutoff, sources)
-    stations, grid = hourly_grid(issue, values, geo, weather, hourly=hourly, mapping=mapping)
+    return observations(path, issue, input_cutoff, sources)
+
+
+def publish_grid(stations, grid, geo, issue, latest, replay, model, source, archive, **extra):
     estimates = grid[np.isfinite(grid.pm25)].groupby("time_utc").size()
     expected = pd.date_range(issue, periods=49, freq="h")
     if len(estimates) != len(expected) or not estimates.index.isin(expected).all():
         raise ValueError("The forecast must have spatial estimates for all 49 hours.")
     grid = grid.join(geo[["lat", "lon"]], on="location_id", validate="m:1")
     metadata = {
-        "model": hourly["selected"],
-        "model_source": "local_e3" if demo else "team",
+        "model": model,
+        "model_source": source,
+        **extra,
         "geography_source": geo["source"].iloc[0] if "source" in geo else "local_grid",
         "methods": ",".join(sorted(set(stations.method) - {"missing"})),
         "forecast_mode": "replay" if replay else "live",

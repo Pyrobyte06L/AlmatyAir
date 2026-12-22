@@ -10,7 +10,9 @@ PROCESSED_DIR = DATA_DIR / "processed"
 ARTIFACTS_DIR = ROOT / "artifacts"
 FIGURES_DIR = ROOT / "reports" / "figures"
 
-for d in (RAW_DIR, PROCESSED_DIR, ARTIFACTS_DIR, FIGURES_DIR):
+# В экспериментальных контейнерах входные данные доступны только для чтения.
+for d in ((FIGURES_DIR,) if os.getenv("ALMATYAIR_MODELS") == "1"
+          else (RAW_DIR, PROCESSED_DIR, ARTIFACTS_DIR, FIGURES_DIR)):
     d.mkdir(parents=True, exist_ok=True)
 
 load_dotenv(ROOT / ".env")

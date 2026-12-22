@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -16,7 +17,20 @@ from src.collectors.osm import CRS, grid
 from src.features.spatial import distances, interpolate
 
 DIRECTORY = config.PROCESSED_DIR / "map_routing"
-RELEASE = DIRECTORY / "release.parquet"
+VARIANTS = ("global", "final", "district_feature", "district", "time_of_day")
+
+
+def variant_directory(root, variant):
+    if variant not in VARIANTS:
+        raise ValueError(f"Invalid FORECAST_VARIANT. Choose one of: {', '.join(VARIANTS)}")
+    return root / variant
+
+
+# Общие графы и входные данные остаются в DIRECTORY. Меняется только место публикации.
+EXPERIMENTAL = os.getenv("ALMATYAIR_MODELS") == "1"
+VARIANT = os.getenv("FORECAST_VARIANT", "district") if EXPERIMENTAL else None
+OUTPUT = variant_directory(config.ROOT / "model-output", VARIANT) if EXPERIMENTAL else DIRECTORY
+RELEASE = OUTPUT / "release.parquet"
 HOUR = pd.Timedelta(hours=1)
 TO_WGS84 = Transformer.from_crs(CRS, 4326, always_xy=True)
 TO_METRES = Transformer.from_crs(4326, CRS, always_xy=True)

@@ -161,6 +161,7 @@ def health():
         "status": "ok",
         "map_bounds": [[south, west], [north, east]],
         "run_id": first.run_id,
+        **{key: first[key] for key in ("forecast_variant", "source_run_id") if key in first},
         "grid_id": first.grid_id,
         "kind": first.kind,
         "issue": first.issue.isoformat(),

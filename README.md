@@ -14,6 +14,15 @@ Works the same on Linux, Windows and macOS. You need Docker with Compose, this r
 
 On Linux, the containers write files as UID 1000. If `id -u` shows a different number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
 
+## Experimental Docker stack (models branch)
+
+For the eight district models on [localhost:8089](http://localhost:8089),
+run `docker compose -f docker-compose.models.yml up -d --build`.
+This separate stack reads the original stack's published inputs, not its
+PM2.5 predictions. It needs the local specialist bundles and a source release.
+Expired inputs are labeled as a replay. See [Docker models](docs/docker-models.md)
+for model selection, live updates, isolated outputs and stopping the experiment.
+
 ## Project layout
 
 | Where | What | Shared via |
