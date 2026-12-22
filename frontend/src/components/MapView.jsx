@@ -1,17 +1,6 @@
 import { useEffect } from "react";
 import L from "leaflet";
 import { GeoJSON, MapContainer, Marker, Pane, TileLayer, ZoomControl, useMap, useMapEvents } from "react-leaflet";
-import { OPACITY, pmColor } from "@/lib/colors";
-
-// Ячейка сетки 500 м: цвет по PM2.5, прозрачность по надёжности оценки
-function cellStyle(feature) {
-  const { pm25, coverage } = feature.properties;
-  return {
-    stroke: false,
-    fillColor: pm25 === null ? "#c7ced1" : pmColor(pm25),
-    fillOpacity: OPACITY[coverage] ?? 0.5,
-  };
-}
 
 // На широком экране слева лежит панель (~380 px): отступаем, чтобы город не прятался под ней
 const padding = () => (window.innerWidth >= 768 ? [392, 16] : [16, 16]);
@@ -41,13 +30,14 @@ function FitToRoutes({ routes }) {
   return null;
 }
 
-export default function MapView({ bounds, layer, points = {}, routes = [], picking, onMapClick }) {
+// cells — сетка 500 м: { key, data (GeoJSON), style (функция стиля ячейки) }
+export default function MapView({ bounds, cells, points = {}, routes = [], picking, onMapClick }) {
   return (
-    <div role="region" aria-label="PM2.5 forecast map of Almaty" className={`absolute inset-0 z-0 ${picking ? "picking" : ""}`}>
+    <div role="region" aria-label="PM2.5 map of Almaty" className={`absolute inset-0 z-0 ${picking ? "picking" : ""}`}>
       <MapContainer bounds={bounds} boundsOptions={{ paddingTopLeft: padding() }} zoomControl={false} className="h-full w-full">
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="© OpenStreetMap contributors · OpenAQ" />
         <ZoomControl position="topright" />
-        {layer && <GeoJSON key={`${layer.run_id}-${layer.time_utc}`} data={layer} style={cellStyle} />}
+        {cells && <GeoJSON key={cells.key} data={cells.data} style={cells.style} />}
 
         {/* Свой слой над сеткой: при смене часа сетка перерисовывается, а маршрут остаётся сверху */}
         <Pane name="routes" style={{ zIndex: 450 }}>

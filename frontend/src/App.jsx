@@ -3,18 +3,23 @@ import { BarChart3, Map as MapIcon, MapPin, Route } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { evaluationCellStyle, forecastCellStyle } from "@/lib/colors";
 import MapView from "@/components/MapView";
 import ComingSoon from "@/components/ComingSoon";
 import MapPanel from "@/panels/MapPanel";
 import RoutePanel from "@/panels/RoutePanel";
+import QualityPanel from "@/panels/QualityPanel";
 
 // Вкладки из плана (раздел 7). Готовые наполняем, остальные пока с заглушкой
 const TABS = [
   { id: "map", title: "Map", icon: MapIcon },
   { id: "route", title: "Route", icon: Route },
   { id: "place", title: "Place", icon: MapPin, soon: "48-hour forecast for any point in the city." },
-  { id: "quality", title: "Quality", icon: BarChart3, soon: "How accurate the forecast models are." },
+  { id: "quality", title: "Quality", icon: BarChart3 },
 ];
+
+// Один и тот же пустой список, чтобы карта не пересчитывала маршруты на каждой отрисовке
+const NO_ROUTES = [];
 
 export default function App() {
   const [health, setHealth] = useState(null);
@@ -27,6 +32,9 @@ export default function App() {
   const [picking, setPicking] = useState(null);
   const [routes, setRoutes] = useState([]);
   const [routeMode, setRouteMode] = useState("ab"); // "ab" — из A в B, "loop" — круг
+  // Проверка качества: результат повтора прогноза и что из него показываем на карте
+  const [evaluation, setEvaluation] = useState(null);
+  const [evaluationView, setEvaluationView] = useState("observed");
 
   // Метаданные активного выпуска прогноза. Вызываем снова, если вышел новый выпуск
   const loadHealth = useCallback(() => {
@@ -77,11 +85,20 @@ export default function App() {
     setPicking(!points.a ? "a" : mode === "ab" && !points.b ? "b" : null);
   }
 
+  // На вкладке Quality карта показывает повтор прогноза, на остальных — текущий прогноз
+  const quality = tab === "quality";
+  const cells = quality && evaluation
+    ? { key: `eval-${evaluation.issue}-${evaluation.target}-${evaluationView}`, data: evaluation, style: evaluationCellStyle(evaluationView) }
+    : layer
+      ? { key: `${layer.run_id}-${layer.time_utc}`, data: layer, style: forecastCellStyle }
+      : null;
+
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-background text-foreground">
       {health && (
-        <MapView bounds={health.map_bounds} layer={layer}
-          points={routeMode === "loop" ? { a: points.a } : points} routes={routes}
+        <MapView bounds={health.map_bounds} cells={cells}
+          points={quality ? {} : routeMode === "loop" ? { a: points.a } : points}
+          routes={quality ? NO_ROUTES : routes}
           picking={tab === "route" ? picking : null} onMapClick={handleMapClick} />
       )}
 
@@ -121,6 +138,10 @@ export default function App() {
               <RoutePanel health={health} mode={routeMode} onModeChange={changeRouteMode}
                 points={points} picking={picking} onPick={setPicking} onReset={resetRoute}
                 onRoutes={setRoutes} onHourChange={setHour} onReleaseChanged={loadHealth} />
+            </TabsContent>
+            <TabsContent value="quality" className="min-h-0 flex-1 overflow-y-auto pt-2">
+              <QualityPanel result={evaluation} view={evaluationView}
+                onViewChange={setEvaluationView} onResult={setEvaluation} />
             </TabsContent>
             {TABS.filter((t) => t.soon).map((t) => (
               <TabsContent key={t.id} value={t.id} className="pt-2">

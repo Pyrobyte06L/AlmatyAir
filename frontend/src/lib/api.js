@@ -25,4 +25,6 @@ export const api = {
   loop: (payload) => post("/route/loop", payload),
   bestTime: (payload) => post("/route/best-time", payload),
   evaluationRange: () => request("/evaluation/range"),
+  evaluationCells: (target, horizon) => 
+    request(`/evaluation/cells?target=${encodeURIComponent(target)}&horizon=${horizon}`),
 };
