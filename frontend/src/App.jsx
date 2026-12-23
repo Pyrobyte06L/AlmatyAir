@@ -1,30 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, Map as MapIcon, MapPin, Route } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
+import { History, House, Layers, MapPin, Moon, Route, Sun } from "lucide-react";
+import "@fontsource-variable/unbounded";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
-import { districtCellStyle, evaluationCellStyle, forecastCellStyle } from "@/lib/colors";
+import { districtLayer, evaluationLayer, forecastLayer } from "@/lib/layers";
+import { useTheme } from "@/lib/theme";
 import MapView from "@/components/MapView";
-import ComingSoon from "@/components/ComingSoon";
+import HourStrip from "@/components/HourStrip";
 import MapPanel from "@/panels/MapPanel";
 import RoutePanel from "@/panels/RoutePanel";
 import QualityPanel from "@/panels/QualityPanel";
 import PlacePanel from "@/panels/PlacePanel";
 
-// Вкладки из плана (раздел 7). Готовые наполняем, остальные пока с заглушкой
+// Вкладки сервиса. Quality — повтор прошлых прогнозов, поэтому значок «история»
 const TABS = [
-  { id: "map", title: "Map", icon: MapIcon },
+  { id: "map", title: "Map", icon: Layers },
   { id: "route", title: "Route", icon: Route },
   { id: "place", title: "Place", icon: MapPin },
-  { id: "quality", title: "Quality", icon: BarChart3 },
+  { id: "quality", title: "Quality", icon: History },
 ];
 
 // Один и тот же пустой список, чтобы карта не пересчитывала маршруты на каждой отрисовке
 const NO_ROUTES = [];
 
-// tab и onTabChange приходят из Root: вкладка хранится в адресе страницы (#/map, #/route…),
-// поэтому кнопка «назад» в браузере и ссылки с лицевой страницы открывают нужную вкладку
+// Каркас: слева тёмная полоса вкладок (тень хребта), рядом панель, справа карта со шкалой часов.
+// На телефоне сверху карта, под ней панель, внизу полоса вкладок — порядок задают классы order-*
+// tab и onTabChange приходят из Root: вкладка хранится в адресе страницы (#/map, #/route…)
 export default function App({ tab, onTabChange }) {
+  const [theme, toggleTheme] = useTheme();
   const [health, setHealth] = useState(null);
   const [hour, setHour] = useState(null);
   const [layer, setLayer] = useState(null);
@@ -110,78 +115,112 @@ export default function App({ tab, onTabChange }) {
   // На вкладке Quality карта показывает повтор прогноза, на остальных — текущий прогноз
   const quality = tab === "quality";
   const showDistricts = tab === "map" && mapView === "districts" && districts;
-  const cells = quality && evaluation
-    ? { key: `eval-${evaluation.issue}-${evaluation.target}-${evaluationView}`, data: evaluation, style: evaluationCellStyle(evaluationView) }
+  const fieldLayer = quality && evaluation
+    ? evaluationLayer(evaluation, evaluationView, theme)
     : showDistricts
-      ? { key: "districts", data: districts, style: districtCellStyle }
+      ? districtLayer(districts, theme)
       : layer
-      ? { key: `${layer.run_id}-${layer.time_utc}`, data: layer, style: forecastCellStyle }
-      : null;
+        ? forecastLayer(layer, theme)
+        : null;
+  // Шкала часов нужна там, где карта показывает текущий прогноз
+  const showHours = Boolean(health && hour && !quality && !showDistricts);
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-background text-foreground">
-      {health && (
-        <MapView bounds={health.map_bounds} cells={cells}
-          points={tab === "place" ? { p: placePoint } : quality ? {} : routeMode === "loop" ? { a: points.a } : points}
-          routes={quality || tab === "place" ? NO_ROUTES : routes}
-          picking={tab === "route" ? picking : tab === "place" ? "p" : null} onMapClick={handleMapClick} />
-      )}
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
+      <TabsPrimitive.Root value={tab} onValueChange={onTabChange} className="contents">
+        <TabsPrimitive.List
+          aria-label="Service sections"
+          className="order-3 flex shrink-0 bg-[var(--rail)] px-1 py-1 md:order-1 md:w-[76px] md:flex-col md:gap-1 md:px-2 md:py-3"
+        >
+          {TABS.map(({ id, title, icon: Icon }) => (
+            <TabsPrimitive.Tab
+              key={id}
+              value={id}
+              className="flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-md py-2 text-[11px] font-medium text-[var(--rail-foreground)] transition-colors duration-150 outline-none hover:bg-[var(--rail-hover)] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--primary)] aria-selected:bg-primary aria-selected:text-primary-foreground aria-selected:hover:bg-primary aria-selected:hover:text-primary-foreground md:flex-none md:py-2.5"
+            >
+              <Icon aria-hidden="true" className="size-5" strokeWidth={1.75} />
+              {title}
+            </TabsPrimitive.Tab>
+          ))}
+          <a
+            href="#/"
+            className="mt-auto hidden flex-col items-center gap-1 rounded-md py-2.5 text-[11px] font-medium text-[var(--rail-foreground)] transition-colors duration-150 hover:bg-[var(--rail-hover)] hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--primary)] md:flex"
+          >
+            <House aria-hidden="true" className="size-5" strokeWidth={1.75} />
+            Home
+          </a>
+        </TabsPrimitive.List>
 
-      <aside className="absolute z-[1000] flex flex-col gap-4 overflow-hidden rounded-2xl border border-white/60 bg-white/85 p-4 shadow-xl backdrop-blur-xl max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[60dvh] md:top-4 md:left-4 md:w-[360px] md:max-h-[calc(100dvh-2rem)]">
-        <header className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold tracking-tight">
-            <a href="#/" className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring" title="Back to the home page">
-              Almaty<span className="text-primary">Air</span>
+        <aside className="order-2 flex max-h-[46dvh] min-h-0 shrink-0 flex-col border-t bg-[var(--panel)] md:max-h-none md:w-[360px] md:border-t-0 md:border-r">
+          <header className="flex items-center justify-between gap-2 border-b px-5 py-3">
+            <a href="#/" className="wordmark rounded-sm focus-visible:outline-2 focus-visible:outline-ring" title="Back to the home page">
+              AlmatyAir
             </a>
-          </h1>
-        </header>
+            <Button variant="ghost" size="icon" className="cursor-pointer" onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light map" : "Switch to dark map"}
+              title={theme === "dark" ? "Light map" : "Dark map"}>
+              {theme === "dark" ? <Sun /> : <Moon />}
+            </Button>
+          </header>
 
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            Backend unavailable: {error}
-          </p>
+          <div className="app-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                Cannot reach the AlmatyAir server: {error}. Check that Docker is running and reload the page.
+              </p>
+            )}
+            {!health && !error && (
+              <div className="space-y-3">
+                <Skeleton className="h-6 w-2/3" />
+                <Skeleton className="h-24 w-full" />
+                <Skeleton className="h-9 w-full" />
+              </div>
+            )}
+
+            {health && (
+              <>
+                {/* На телефоне шкала часов в панели: под картой ей нет места */}
+                {showHours && (
+                  <div className="mb-5 border-b pb-4 md:hidden">
+                    <HourStrip compact hours={health.hours} hour={hour} onHourChange={setHour} />
+                  </div>
+                )}
+                <TabsPrimitive.Panel value="map" className="outline-none">
+                  <MapPanel health={health} layer={layer} view={mapView} onViewChange={setMapView} districts={districts} />
+                </TabsPrimitive.Panel>
+                <TabsPrimitive.Panel value="route" className="outline-none">
+                  <RoutePanel health={health} mode={routeMode} onModeChange={changeRouteMode}
+                    points={points} picking={picking} onPick={setPicking} onReset={resetRoute}
+                    onRoutes={setRoutes} onHourChange={setHour} onReleaseChanged={loadHealth} />
+                </TabsPrimitive.Panel>
+                <TabsPrimitive.Panel value="place" className="outline-none">
+                  <PlacePanel health={health} point={placePoint} onHourChange={setHour} onReleaseChanged={loadHealth} />
+                </TabsPrimitive.Panel>
+                <TabsPrimitive.Panel value="quality" className="outline-none">
+                  <QualityPanel result={evaluation} view={evaluationView}
+                    onViewChange={setEvaluationView} onResult={setEvaluation} />
+                </TabsPrimitive.Panel>
+              </>
+            )}
+          </div>
+        </aside>
+      </TabsPrimitive.Root>
+
+      <main className="relative order-1 min-h-0 flex-1 md:order-3">
+        {health && (
+          <MapView bounds={health.map_bounds} layer={fieldLayer} theme={theme}
+            points={tab === "place" ? { p: placePoint } : quality ? {} : routeMode === "loop" ? { a: points.a } : points}
+            routes={quality || tab === "place" ? NO_ROUTES : routes}
+            picking={tab === "route" ? picking : tab === "place" ? "p" : null} onMapClick={handleMapClick} />
         )}
-        {!health && !error && (
-          <div className="space-y-3">
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-24 w-full" />
+        {showHours && (
+          <div className="pointer-events-none absolute inset-x-4 bottom-6 z-[600] hidden md:block">
+            <div className="pointer-events-auto mx-auto max-w-[920px]">
+              <HourStrip hours={health.hours} hour={hour} onHourChange={setHour} />
+            </div>
           </div>
         )}
-
-        {health && (
-          <Tabs value={tab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
-            <TabsList className="grid w-full grid-cols-4">
-              {TABS.map(({ id, title, icon: Icon }) => (
-                <TabsTrigger key={id} value={id} className="cursor-pointer gap-1.5">
-                  <Icon aria-hidden="true" className="size-4" />
-                  {title}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            <TabsContent value="map" className="min-h-0 flex-1 overflow-y-auto pt-2">
-              <MapPanel health={health} hour={hour} onHourChange={setHour} layer={layer}
-                view={mapView} onViewChange={setMapView} districts={districts} />
-            </TabsContent>
-            <TabsContent value="route" className="min-h-0 flex-1 overflow-y-auto pt-2">
-              <RoutePanel health={health} mode={routeMode} onModeChange={changeRouteMode}
-                points={points} picking={picking} onPick={setPicking} onReset={resetRoute}
-                onRoutes={setRoutes} onHourChange={setHour} onReleaseChanged={loadHealth} />
-            </TabsContent>
-            <TabsContent value="place" className="min-h-0 flex-1 overflow-y-auto pt-2">
-              <PlacePanel health={health} point={placePoint} onHourChange={setHour} onReleaseChanged={loadHealth} />
-            </TabsContent>
-            <TabsContent value="quality" className="min-h-0 flex-1 overflow-y-auto pt-2">
-              <QualityPanel result={evaluation} view={evaluationView}
-                onViewChange={setEvaluationView} onResult={setEvaluation} />
-            </TabsContent>
-            {TABS.filter((t) => t.soon).map((t) => (
-              <TabsContent key={t.id} value={t.id} className="pt-2">
-                <ComingSoon title={t.title} text={t.soon} />
-              </TabsContent>
-            ))}
-          </Tabs>
-        )}
-      </aside>
+      </main>
     </div>
   );
 }

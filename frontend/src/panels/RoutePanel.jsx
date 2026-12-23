@@ -99,14 +99,14 @@ function cardsFor(kind, data) {
 // Значок линии в карточке такой же, как на карте: сплошная, пунктир или точки
 const LINE_MARK = {
   recommended: "border-solid border-primary",
-  shortest: "border-dashed border-slate-600",
-  outside: "border-dotted border-slate-400",
+  shortest: "border-dashed border-foreground/70",
+  outside: "border-dotted border-muted-foreground",
 };
 
 function RouteCard({ title, tone, properties }) {
   const { distance_m, duration_s, mean_pm25, exposure, reliable_pct, hours } = properties;
   return (
-    <article className="space-y-1 rounded-lg border bg-card p-3">
+    <article className="readout space-y-1">
       <h3 className="flex items-center gap-2 text-sm font-semibold">
         <span aria-hidden="true" className={`inline-block w-6 border-t-4 ${LINE_MARK[tone]}`} />
         {title}
