@@ -150,8 +150,12 @@ SHAP values explain model output, not physical causes.
   Historical runs may include hindcasts. ERA5 is not future forecast weather.
 * [CAMS via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) provides
   a continuous history without release times. It is **not** a verified historical
-  forecast. E7 requires `data/processed/cams_runs/*.parquet` with UTC
-  `init_at, available_at, time_utc` and `pm25_cams` from identifiable releases.
+  forecast. The [offline E7 experiment](docs/forecast-e7.md) uses
+  [Open-Meteo Single Runs](https://open-meteo.com/en/docs/single-runs-api)
+  from CAMS Global (Copernicus / ECMWF) in `data/processed/cams_single.parquet`.
+  Release availability is simulated. Run `python -m src.collectors.cams_single`
+  and then `python -m src.models.forecast_e7` with each stage in order
+  (`train`, `evaluate`, `report`). This leaves the deployed E6 artifact intact.
 * [EPA PM2.5 categories](https://aqs.epa.gov/aqsweb/documents/codetables/aqi_breakpoints.html)
   are daily categories. Hourly category agreement is a concentration-band proxy,
   not a regulatory AQI. Day labels use complete local days only.
