@@ -19,7 +19,7 @@ from src import config
 from src.map_routing.basemap import BASEMAP, Basemap
 from src.map_routing.best_time import find_options, search_day
 from src.map_routing.distance import DistanceLimit
-from src.map_routing.exposure import Exposure
+from src.map_routing.exposure import CELL_SIZE, Exposure
 from src.map_routing.loops import plan_loop
 from src.map_routing.release import DIRECTORY, HOUR, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
@@ -36,6 +36,20 @@ class PointInput(BaseModel):
     @property
     def coordinates(self):
         return self.lon, self.lat
+
+
+class ForecastHour(BaseModel):
+    time_utc: AwareDatetime
+    pm25: float | None
+    coverage: Literal["reliable", "weak", "missing"]
+    support: int
+
+
+class PointForecast(BaseModel):
+    run_id: str
+    issue: AwareDatetime
+    cell_id: int
+    hours: list[ForecastHour]
 
 
 class RouteStart(BaseModel):
@@ -186,9 +200,10 @@ def map_layer(time_utc: str | None = None, run_id: str | None = None):
 def cell_ring(lon, lat):
     # Квадрат 500 × 500 м вокруг центра ячейки, в координатах WGS84
     x, y = TO_METRES.transform(lon, lat)
+    half = CELL_SIZE / 2
     return [
         list(TO_WGS84.transform(x + dx, y + dy))
-        for dx, dy in [(-250, -250), (250, -250), (250, 250), (-250, 250), (-250, -250)]
+        for dx, dy in [(-half, -half), (half, -half), (half, half), (-half, half), (-half, -half)]
     ]
 
 
@@ -217,6 +232,49 @@ def map_at(hour, current):
         "time_utc": hour.isoformat(),
         "features": features,
     }
+
+
+@app.get("/forecast", responses={404: {"description": "Point outside the forecast grid"},
+                                409: {"description": "Requested map release is stale"},
+                                503: {"description": "Forecast release unavailable"}})
+def point_forecast(
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lon: Annotated[float, Query(ge=-180, le=180)],
+    run_id: str | None = None,
+) -> PointForecast:
+    """Return the hourly PM2.5 forecast for the grid cell containing the point."""
+    data = snapshot(run_id).frame
+    first = data.iloc[0]
+    if first.kind != "forecast":
+        raise HTTPException(503, "Forecast release unavailable.")
+
+    # Ищем именно содержащую точку ячейку, чтобы не переносить прогноз через пробелы сетки.
+    cells = data.drop_duplicates("location_id")
+    x, y = TO_METRES.transform(lon, lat)
+    cell_x, cell_y = TO_METRES.transform(cells.lon.to_numpy(), cells.lat.to_numpy())
+    dx, dy = abs(cell_x - x), abs(cell_y - y)
+    half = CELL_SIZE / 2 + 1e-6  # Погрешность обратного преобразования на границе ячейки.
+    inside = (dx <= half) & (dy <= half)
+    if not inside.any():
+        raise HTTPException(404, "This point is outside the forecast grid.")
+    nearest = (dx[inside] ** 2 + dy[inside] ** 2).argmin()
+    cell_id = int(cells.loc[inside, "location_id"].iloc[nearest])
+    rows = data.loc[data.location_id.eq(cell_id)].sort_values("time_utc")
+    return PointForecast(
+        run_id=first.run_id,
+        issue=first.issue,
+        cell_id=cell_id,
+        hours=[
+            ForecastHour(
+                time_utc=row.time_utc,
+                pm25=round(float(row.pm25), 1) if pd.notna(row.pm25) else None,
+                coverage=row.coverage,
+                support=row.support,
+            )
+            for row in rows.itertuples(index=False)
+        ],
+    )
+
 
 @lru_cache(maxsize=1)
 def basemap():
