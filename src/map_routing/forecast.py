@@ -14,6 +14,7 @@ from src.collectors.osm import STATIC
 from src.collectors.weather import PARAMS as WEATHER_PARAMS, fetch, unpack
 from src.features.forecast import Builder, GRID, WEATHER, load_runs
 from src.map_routing.observations import RECENT, atomic_parquet, default_archive, read_network
+from src.map_routing.place import place_extras, save_extras
 from src.map_routing.release import DIRECTORY, HOUR, demo_cells, save_release, utc_hour
 from src.map_routing.team_artifacts import GEOGRAPHY, import_team
 from src.models.forecast import VAL, columns, fit_tree, origins
@@ -183,8 +184,16 @@ def publish(path, issue=None, demo=False, weather_path=None, next_hour=False, *,
     }
     if not replay and not demo and archive is None:
         archive = DIRECTORY / "releases"
-    save_release(grid, issue, "forecast", metadata=metadata, archive=archive,
-                 stations=None if replay or demo else stations)
+    run_id = save_release(grid, issue, "forecast", metadata=metadata, archive=archive,
+                          stations=None if replay or demo else stations)
+    if not replay and not demo:
+        # Причины и дни 3–7 для вкладки Place. Карта уже опубликована: ошибка здесь её не отменяет
+        try:
+            reasons, days = place_extras(issue, values, geo, weather, hourly)
+            save_extras(run_id, reasons, days)
+            print(f"Place: reasons for {reasons.location_id.nunique()} stations, {days.day.nunique()} extra days", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Place extras skipped: {exc}", flush=True)
 
 
 def main():

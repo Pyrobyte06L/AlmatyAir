@@ -5,13 +5,17 @@ import { GeoJSON, MapContainer, Marker, Pane, TileLayer, ZoomControl, useMap, us
 // На широком экране слева лежит панель (~380 px): отступаем, чтобы город не прятался под ней
 const padding = () => (window.innerWidth >= 768 ? [392, 16] : [16, 16]);
 
-// Значки точек A и B (стиль .route-pin в index.css)
-const PIN_ICONS = Object.fromEntries(
-  ["a", "b"].map((key) => [
-    key,
-    L.divIcon({ className: `route-pin route-pin-${key} text-sm`, html: key.toUpperCase(), iconSize: [30, 30], iconAnchor: [15, 15] }),
-  ]),
-);
+// Значки точек A и B маршрута и выбранного места на вкладке Place (стиль .route-pin в index.css)
+const PIN_ICONS = {
+  ...Object.fromEntries(
+    ["a", "b"].map((key) => [
+      key,
+      L.divIcon({ className: `route-pin route-pin-${key} text-sm`, html: key.toUpperCase(), iconSize: [30, 30], iconAnchor: [15, 15] }),
+    ]),
+  ),
+  p: L.divIcon({ className: "route-pin route-pin-a", html: "", iconSize: [22, 22], iconAnchor: [11, 11] }),
+};
+const PIN_TITLES = { a: "Point A", b: "Point B", p: "Selected place" };
 
 // Клик по карте: координаты уходят наверх, в App
 function ClickHandler({ onClick }) {
@@ -50,9 +54,9 @@ export default function MapView({ bounds, cells, points = {}, routes = [], picki
           ))}
         </Pane>
 
-        {["a", "b"].map((key) =>
+        {["a", "b", "p"].map((key) =>
           points[key] ? (
-            <Marker key={key} position={[points[key].lat, points[key].lon]} icon={PIN_ICONS[key]} title={`Point ${key.toUpperCase()}`} />
+            <Marker key={key} position={[points[key].lat, points[key].lon]} icon={PIN_ICONS[key]} title={PIN_TITLES[key]} />
           ) : null,
         )}
         <ClickHandler onClick={onMapClick} />

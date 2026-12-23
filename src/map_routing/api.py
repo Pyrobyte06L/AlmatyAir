@@ -20,6 +20,7 @@ from src.map_routing.basemap import BASEMAP, Basemap
 from src.map_routing.best_time import find_options, search_day
 from src.map_routing.distance import DistanceLimit
 from src.map_routing.exposure import CELL_SIZE, Exposure
+from src.map_routing import place
 from src.map_routing.loops import plan_loop
 from src.map_routing.release import DIRECTORY, HOUR, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
@@ -38,11 +39,23 @@ class PointInput(BaseModel):
         return self.lon, self.lat
 
 
+class Reason(BaseModel):
+    # Группа признаков модели и её вклад в прогноз, µg/m³: плюс поднимает, минус опускает
+    text: str
+    effect: float
+
+
 class ForecastHour(BaseModel):
     time_utc: AwareDatetime
     pm25: float | None
     coverage: Literal["reliable", "weak", "missing"]
     support: int
+    reasons: list[Reason] = []
+
+
+class DayForecast(BaseModel):
+    date: str
+    pm25: float | None
 
 
 class PointForecast(BaseModel):
@@ -50,6 +63,22 @@ class PointForecast(BaseModel):
     issue: AwareDatetime
     cell_id: int
     hours: list[ForecastHour]
+    days: list[DayForecast] = []
+
+
+class AreaCluster(BaseModel):
+    id: int
+    name: str
+
+
+class AddressScore(BaseModel):
+    cell_id: int
+    year_mean: float | None
+    winter_mean: float | None
+    cleaner_than_pct: int | None
+    cluster: AreaCluster | None
+    period_start: AwareDatetime
+    period_end: AwareDatetime
 
 
 class RouteStart(BaseModel):
@@ -234,22 +263,8 @@ def map_at(hour, current):
     }
 
 
-@app.get("/forecast", responses={404: {"description": "Point outside the forecast grid"},
-                                409: {"description": "Requested map release is stale"},
-                                503: {"description": "Forecast release unavailable"}})
-def point_forecast(
-    lat: Annotated[float, Query(ge=-90, le=90)],
-    lon: Annotated[float, Query(ge=-180, le=180)],
-    run_id: str | None = None,
-) -> PointForecast:
-    """Return the hourly PM2.5 forecast for the grid cell containing the point."""
-    data = snapshot(run_id).frame
-    first = data.iloc[0]
-    if first.kind != "forecast":
-        raise HTTPException(503, "Forecast release unavailable.")
-
-    # Ищем именно содержащую точку ячейку, чтобы не переносить прогноз через пробелы сетки.
-    cells = data.drop_duplicates("location_id")
+def cell_at(cells, lat, lon):
+    """Ячейка 500 м, в которую попадает точка: её id и центр в метрах. Вне сетки — 404."""
     x, y = TO_METRES.transform(lon, lat)
     cell_x, cell_y = TO_METRES.transform(cells.lon.to_numpy(), cells.lat.to_numpy())
     dx, dy = abs(cell_x - x), abs(cell_y - y)
@@ -259,7 +274,31 @@ def point_forecast(
         raise HTTPException(404, "This point is outside the forecast grid.")
     nearest = (dx[inside] ** 2 + dy[inside] ** 2).argmin()
     cell_id = int(cells.loc[inside, "location_id"].iloc[nearest])
+    return cell_id, cell_x[inside][nearest], cell_y[inside][nearest]
+
+
+@app.get("/forecast", responses={404: {"description": "Point outside the forecast grid"},
+                                409: {"description": "Requested map release is stale"},
+                                503: {"description": "Forecast release unavailable"}})
+def point_forecast(
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lon: Annotated[float, Query(ge=-180, le=180)],
+    run_id: str | None = None,
+) -> PointForecast:
+    """Hourly PM2.5 forecast for the grid cell containing the point, with reasons and days 3–7 when available."""
+    data = snapshot(run_id).frame
+    first = data.iloc[0]
+    if first.kind != "forecast":
+        raise HTTPException(503, "Forecast release unavailable.")
+
+    # Ищем именно содержащую точку ячейку, чтобы не переносить прогноз через пробелы сетки.
+    cell_id, x, y = cell_at(data.drop_duplicates("location_id"), lat, lon)
     rows = data.loc[data.location_id.eq(cell_id)].sort_values("time_utc")
+
+    # Причины и дни 3–7 updater считает вместе с выпуском. Если они от другого выпуска, не показываем
+    reasons = place.extras(place.REASONS, first.run_id)
+    by_hour = place.point_reasons(reasons, x, y) if reasons is not None else {}
+    days = place.extras(place.DAYS, first.run_id)
     return PointForecast(
         run_id=first.run_id,
         issue=first.issue,
@@ -270,10 +309,68 @@ def point_forecast(
                 pm25=round(float(row.pm25), 1) if pd.notna(row.pm25) else None,
                 coverage=row.coverage,
                 support=row.support,
+                reasons=by_hour.get(int((row.time_utc - first.issue) / HOUR), []),
             )
             for row in rows.itertuples(index=False)
         ],
+        days=place.point_days(days, x, y) if days is not None else [],
     )
+
+
+def area_table():
+    try:
+        return place.area_table()
+    except FileNotFoundError as exc:
+        raise HTTPException(503, "Area statistics are unavailable: the observation archive or clusters.joblib is missing.") from exc
+
+
+@app.get("/address-score", responses={404: {"description": "Point outside the grid"},
+                                      503: {"description": "Area statistics unavailable"}})
+def address_score(
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lon: Annotated[float, Query(ge=-180, le=180)],
+) -> AddressScore:
+    """Average PM2.5 over the last year and winter for the cell, its rank in the city and its district type."""
+    table = area_table()
+    cell_id, _, _ = cell_at(table.reset_index(), lat, lon)
+    row = table.loc[cell_id]
+    start, end = table.attrs["period"]
+
+    def value(v):
+        return round(float(v), 1) if pd.notna(v) else None
+
+    return AddressScore(
+        cell_id=cell_id,
+        year_mean=value(row.year),
+        winter_mean=value(row.winter),
+        cleaner_than_pct=int(row.cleaner_than) if pd.notna(row.cleaner_than) else None,
+        cluster=AreaCluster(id=int(row.cluster), name=row.cluster_name) if pd.notna(row.cluster) else None,
+        period_start=start,
+        period_end=end,
+    )
+
+
+@app.get("/clusters", responses={503: {"description": "Area statistics unavailable"}})
+def clusters():
+    """District types from KMeans as GeoJSON cells: cluster 0 is the cleanest type."""
+    return clusters_layer(id(area_table()))
+
+
+@lru_cache(maxsize=1)
+def clusters_layer(_table_id):
+    table = place.area_table()
+    labelled = table[table.cluster.notna()]
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Polygon", "coordinates": [cell_ring(row.lon, row.lat)]},
+                "properties": {"cell_id": int(cell_id), "cluster": int(row.cluster), "name": row.cluster_name},
+            }
+            for cell_id, row in labelled.iterrows()
+        ],
+    }
 
 
 @lru_cache(maxsize=1)

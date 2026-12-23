@@ -60,3 +60,10 @@ export function evaluationCellStyle(view) {
     return { stroke: false, fillColor: view === "error" ? errorColor(value) : pmColor(value), fillOpacity: 0.6 };
   };
 }
+// Типы районов из KMeans: 0 — чище, 1 — обычные, 2 — самые грязные. Это не PM2.5, поэтому
+// своя шкала (оттенки «смога», haze), чтобы её нельзя было спутать с цветами прогноза
+export const DISTRICT_COLORS = ["#e6d9bf", "#b59766", "#6e5431"];
+
+export function districtCellStyle(feature) {
+  return { stroke: false, fillColor: DISTRICT_COLORS[feature.properties.cluster] ?? MISSING, fillOpacity: 0.55 };
+}
