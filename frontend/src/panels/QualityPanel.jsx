@@ -53,7 +53,7 @@ const signed = (value) => (value > 0 ? `+${value}` : value < 0 ? `−${-value}` 
 
 function Metric({ label, value, unit }) {
   return (
-    <div className="rounded-lg border bg-card p-2.5">
+    <div className="readout">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="font-data text-lg font-medium">
         {value ?? "—"}

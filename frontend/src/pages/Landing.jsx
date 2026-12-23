@@ -1,30 +1,33 @@
-import { useEffect, useRef, useState } from "react";
-import CityPortrait from "@/components/CityPortrait";
-import { Basin, CheckSketch, ErrorChart, Ridge, RouteSketch } from "@/components/LandingArt";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Moon, Pause, Play, Sun } from "lucide-react";
+import CityField from "@/components/CityField";
+import { Basin, CheckSketch, ErrorChart, PlaceSketch, Ridge, RouteSketch } from "@/components/LandingArt";
 import { api } from "@/lib/api";
 import { gradientCss } from "@/lib/colors";
 import { formatHour } from "@/lib/time";
+import { useTheme } from "@/lib/theme";
 // Широкий заголовочный шрифт с кириллицей, как надписи на фасадах алматинского модернизма
 import "@fontsource-variable/unbounded";
 import "./landing.css";
 
-// Лицевая страница. Идея: зимний Алматы под «крышкой» инверсии. Наверху чистый воздух и хребет,
-// под дымкой — город из плиток 500 м с живым прогнозом, который можно прокрутить на 48 часов вперёд.
-// Сервис открывается по адресам #/map, #/route, #/place, #/quality
+// Сайт проекта. Идея: зимний Алматы под «крышкой» инверсии. Наверху чистый воздух и хребет,
+// под дымкой — город, где смог плавно растекается по живому прогнозу на 48 часов.
+// Страницы (#/, #/how, #/team) переключаются вкладками в шапке,
+// а на телефоне ещё и свайпом. Сервис открывается по адресам #/map, #/route, #/place, #/quality
 
-const NAV = [
-  { href: "#lid", label: "Why" },
-  { href: "#tools", label: "Tools" },
-  { href: "#method", label: "Method" },
-  { href: "#evidence", label: "Evidence" },
-  { href: "#team", label: "Team" },
+// Три страницы: главная (прогноз и почему смог), как это работает (инструменты, метод, результаты), команда
+export const PAGES = [
+  { id: "forecast", label: "Forecast" },
+  { id: "how", label: "How it works" },
+  { id: "team", label: "Team" },
 ];
+const hrefOf = (id) => (id === "forecast" ? "#/" : `#/${id}`);
 
 const PIPELINE = [
   { title: "146 sensors", text: "AirGradient readings through OpenAQ, every hour" },
   { title: "Forecast", text: "LightGBM at each sensor, 0 to 48 hours, with ECMWF weather" },
   { title: "500 m grid", text: "Inverse distance weighting from sensors to 2,093 cells" },
-  { title: "Hourly release", text: "Map and routes read the same release" },
+  { title: "Hourly release", text: "Map, routes and place forecasts read the same release" },
 ];
 
 const MODELS = [
@@ -36,6 +39,9 @@ const MODELS = [
 ];
 
 const TEAM = ["Miroslav Sklyar", "Denis Shamrikov", "Yevgeniy Frolov"];
+const PLAY_STEP_MS = 900;
+
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 // Медиана и 5% самых чистых и грязных ячеек на выбранный час
 function summarize(layer) {
@@ -45,13 +51,20 @@ function summarize(layer) {
   return { low: at(0.05), median: at(0.5), high: at(0.95) };
 }
 
-// Активный выпуск прогноза и сетка на выбранный час. Сетки кэшируем: ползунок двигают туда-обратно
+// Активный выпуск прогноза, сетка на выбранный час и проигрывание 48 часов.
+// Сетки кэшируем: ползунок двигают туда-обратно, а при проигрывании заранее грузим следующие часы
 function useForecast() {
   const [health, setHealth] = useState(null);
   const [status, setStatus] = useState("loading");
   const [index, setIndex] = useState(0);
   const [layer, setLayer] = useState(null);
+  const [playing, setPlaying] = useState(false);
   const cache = useRef(new Map());
+
+  const load = (hour) => {
+    if (!cache.current.has(hour)) cache.current.set(hour, api.map(hour));
+    return cache.current.get(hour);
+  };
 
   useEffect(() => {
     api.health()
@@ -63,42 +76,81 @@ function useForecast() {
   }, []);
 
   useEffect(() => {
-    if (!health) return;
-    const hour = health.hours[index];
-    if (cache.current.has(hour)) {
-      setLayer(cache.current.get(hour));
-      setStatus("ready");
-      return;
-    }
+    if (!health) return undefined;
+    let alive = true;
+    const hours = health.hours;
     // Небольшая пауза, чтобы при быстром движении ползунка не грузить каждый промежуточный час
     const timer = setTimeout(() => {
-      api.map(hour)
+      load(hours[index])
         .then((data) => {
-          cache.current.set(hour, data);
+          if (!alive) return;
           setLayer(data);
           setStatus("ready");
         })
-        .catch(() => setStatus("offline"));
-    }, layer ? 120 : 0);
-    return () => clearTimeout(timer);
+        .catch(() => alive && setStatus("offline"));
+      if (playing) [1, 2].forEach((k) => load(hours[(index + k) % hours.length]).catch(() => {}));
+    }, layer && !playing ? 120 : 0);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [health, index]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { health, status, index, setIndex, layer };
+  // Проигрывание: час за часом по кругу, пока не нажмут паузу или не тронут ползунок
+  useEffect(() => {
+    if (!playing || !health) return undefined;
+    const timer = setInterval(() => setIndex((i) => (i + 1) % health.hours.length), PLAY_STEP_MS);
+    return () => clearInterval(timer);
+  }, [playing, health]);
+
+  const choose = (i) => {
+    setPlaying(false);
+    setIndex(i);
+  };
+  return { health, status, index, setIndex: choose, layer, playing, setPlaying };
+}
+
+// Число плавно доезжает до нового значения, когда меняется час
+function useTween(value, ms = 450) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    if (value === null || value === undefined) return undefined;
+    if (from.current === null || from.current === undefined || reducedMotion()) {
+      from.current = value;
+      setShown(value);
+      return undefined;
+    }
+    const start = performance.now();
+    const a = from.current;
+    let frame = 0;
+    const step = (t) => {
+      const k = Math.min(1, (t - start) / ms);
+      const current = a + (value - a) * (1 - (1 - k) ** 3);
+      from.current = current;
+      setShown(current);
+      if (k < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value, ms]);
+  return shown;
 }
 
 function Reading({ label, value }) {
+  const shown = useTween(value);
   return (
     <div className="la-reading">
       <dt>{label}</dt>
       <dd>
-        <span className="la-num">{value}</span> µg/m³
+        <span className="la-num">{Math.round(shown)}</span> µg/m³
       </dd>
     </div>
   );
 }
 
-function Hero({ forecast }) {
-  const { health, status, index, setIndex, layer } = forecast;
+function Hero({ forecast, theme }) {
+  const { health, status, index, setIndex, layer, playing, setPlaying } = forecast;
   const stats = layer ? summarize(layer) : null;
   const hour = health?.hours[index];
   return (
@@ -125,8 +177,8 @@ function Hero({ forecast }) {
             {stats ? (
               <>
                 <Reading label="City median" value={stats.median} />
-                <Reading label="Cleanest 5% of cells" value={stats.low} />
-                <Reading label="Dirtiest 5% of cells" value={stats.high} />
+                <Reading label="Cleanest 5% of the city" value={stats.low} />
+                <Reading label="Dirtiest 5% of the city" value={stats.high} />
               </>
             ) : (
               <p className="la-note">{status === "offline" ? "The live forecast is not available right now." : "Loading the live forecast…"}</p>
@@ -135,7 +187,7 @@ function Hero({ forecast }) {
 
           <figure className="la-mosaic">
             {layer ? (
-              <CityPortrait layer={layer} label={`Almaty as ${layer.features.length} tiles of 500 m, coloured by the PM2.5 forecast for ${formatHour(hour)}.`} />
+              <CityField layer={layer} theme={theme} label={`Almaty coloured by the PM2.5 forecast for ${formatHour(hour)}.`} />
             ) : (
               <div className="la-mosaic-empty">{status === "offline" ? "Start the backend to see the city here." : ""}</div>
             )}
@@ -148,9 +200,15 @@ function Hero({ forecast }) {
                   Forecast for <strong>{formatHour(hour)}</strong>
                   <span className="la-muted"> {index === 0 ? "now" : `in ${index} h`}</span>
                 </label>
-                <input id="la-hour" type="range" min={0} max={health.hours.length - 1} value={index}
-                  onChange={(e) => setIndex(Number(e.target.value))} />
-                <p className="la-muted">Drag to see the next 48 hours. Issued {formatHour(health.issue)}.</p>
+                <div className="la-scrub-row">
+                  <button type="button" className="la-play" onClick={() => setPlaying(!playing)}
+                    aria-label={playing ? "Pause the 48-hour forecast" : "Play the 48-hour forecast"}>
+                    {playing ? <Pause aria-hidden="true" size={18} /> : <Play aria-hidden="true" size={18} />}
+                  </button>
+                  <input id="la-hour" type="range" min={0} max={health.hours.length - 1} value={index}
+                    onChange={(e) => setIndex(Number(e.target.value))} />
+                </div>
+                <p className="la-muted">Press play or drag to watch the next 48 hours. Issued {formatHour(health.issue)}.</p>
               </>
             )}
             <div className="la-scale" aria-hidden="true">
@@ -166,7 +224,7 @@ function Hero({ forecast }) {
 
 function Why() {
   return (
-    <section id="lid" className="la-section la-why">
+    <section className="la-section la-why">
       <div className="la-wrap la-split">
         <div className="la-prose">
           <h2 className="la-h2">Smog in Almaty is local, and it moves by the hour</h2>
@@ -192,49 +250,36 @@ function Why() {
   );
 }
 
-function Tools({ layer }) {
+function Tool({ title, text, href, link, art, caption, flip }) {
   return (
-    <section id="tools" className="la-section">
+    <div className={`la-tool ${flip ? "la-tool-flip" : ""}`}>
+      <div className="la-tool-art">
+        {art}
+        {caption && <p className="la-caption">{caption}</p>}
+      </div>
+      <div className="la-tool-copy">
+        <h2>{title}</h2>
+        <p>{text}</p>
+        <a href={href} className="la-link">{link}</a>
+      </div>
+    </div>
+  );
+}
+
+function Tools({ layer, theme }) {
+  return (
+    <section className="la-section">
       <div className="la-wrap">
-        <h2 className="la-h2">What you can do with it</h2>
-        <div className="la-tool">
-          <div className="la-tool-art">
-            {layer ? <CityPortrait layer={layer} crop={[0.25, 0.2, 0.8, 0.7]} label="Close-up of the live forecast tiles in the centre of Almaty." /> : <div className="la-mosaic-empty" />}
-          </div>
-          <div className="la-tool-copy">
-            <h3>Live map</h3>
-            <p>Every 500 m cell of the city, hour by hour for the next two days. Faded tiles have few sensors nearby, so the estimate there is less sure.</p>
-            <a href="#/map" className="la-link">Open the map</a>
-          </div>
-        </div>
-        <div className="la-tool la-tool-flip">
-          <div className="la-tool-art">
-            <RouteSketch />
-            <p className="la-caption">Illustration, not live data</p>
-          </div>
-          <div className="la-tool-copy">
-            <h3>Cleaner routes</h3>
-            <p>
-              Compare the shortest way with one that breathes less smog, set a length limit, plan a loop for a run, or ask for the
-              best time to leave today or tomorrow. Walk, run or bike.
-            </p>
-            <a href="#/route" className="la-link">Plan a route</a>
-          </div>
-        </div>
-        <div className="la-tool">
-          <div className="la-tool-art">
-            <CheckSketch />
-            <p className="la-caption">Illustration, not live data</p>
-          </div>
-          <div className="la-tool-copy">
-            <h3>Forecast check</h3>
-            <p>Pick any past hour, replay the forecast with only the data known at that time, and compare it with what the sensors measured.</p>
-            <a href="#/quality" className="la-link">Check the forecast</a>
-          </div>
-        </div>
-        <p className="la-soon">
-          <strong>Coming soon:</strong> a 48-hour outlook for any address, with the three main reasons behind it.
-        </p>
+        <h1 className="la-h2">What you can do with it</h1>
+        <Tool title="Live map" href="#/map" link="Open the map"
+          text="Every part of the city, hour by hour for the next two days. Paler areas have few sensors nearby, so the estimate there is less sure. Hover the map to read the exact value."
+          art={layer ? <CityField layer={layer} theme={theme} label="The live PM2.5 forecast across Almaty." /> : <div className="la-mosaic-empty" />} />
+        <Tool flip title="Cleaner routes" href="#/route" link="Plan a route" caption="Illustration, not live data" art={<RouteSketch />}
+          text="Compare the shortest way with one that breathes less smog, set a length limit, plan a loop for a run, or ask for the best time to leave today or tomorrow. Walk, run or bike." />
+        <Tool title="Forecast for a place" href="#/place" link="Pick a place" caption="Illustration, not live data" art={<PlaceSketch />}
+          text="Click anywhere in the city: the next 48 hours for that spot, the cleanest and dirtiest hours, a daily outlook for days 3 to 7, and the main reasons behind the forecast in plain words." />
+        <Tool flip title="Forecast check" href="#/quality" link="Check the forecast" caption="Illustration, not live data" art={<CheckSketch />}
+          text="Pick any past hour, replay the forecast with only the data known at that time, and compare it with what the sensors measured. Next to it, our error against the official CAMS forecast." />
       </div>
     </section>
   );
@@ -242,12 +287,12 @@ function Tools({ layer }) {
 
 function Method() {
   return (
-    <section id="method" className="la-section la-method">
+    <section className="la-section la-method">
       <div className="la-wrap">
         <h2 className="la-h2">How the forecast is made</h2>
         <ol className="la-pipeline">
-          {PIPELINE.map((step) => (
-            <li key={step.title}>
+          {PIPELINE.map((step, i) => (
+            <li key={step.title} style={{ animationDelay: `${i * 90}ms` }}>
               <h3>{step.title}</h3>
               <p>{step.text}</p>
             </li>
@@ -255,15 +300,16 @@ function Method() {
         </ol>
         <p className="la-muted la-method-note">
           Inputs: AirGradient, Clarity and AirNow sensors via OpenAQ, ECMWF IFS weather forecasts, Copernicus CAMS and OpenStreetMap.
+          Every forecast uses only data that was available at the hour it was issued.
         </p>
       </div>
     </section>
   );
 }
 
-function Evidence() {
+function Results() {
   return (
-    <section id="evidence" className="la-section">
+    <section className="la-section">
       <div className="la-wrap">
         <div className="la-split la-split-chart">
           <div className="la-prose">
@@ -281,6 +327,24 @@ function Evidence() {
             <ErrorChart />
             <figcaption className="la-caption">Mean absolute error, µg/m³, by how far ahead the forecast looks</figcaption>
           </figure>
+        </div>
+
+        <div className="la-versus">
+          <h2 className="la-h3">Against the official forecast</h2>
+          <p className="la-muted">
+            CAMS is the global air quality forecast from Copernicus. A day ahead, from 1 October to 12 December, our mean error at
+            the sensors was 24% smaller.
+          </p>
+          <dl className="la-facts">
+            <div>
+              <dt><span className="la-num">22.4</span> µg/m³</dt>
+              <dd>AlmatyAir, 24 hours ahead</dd>
+            </div>
+            <div>
+              <dt><span className="la-num">29.3</span> µg/m³</dt>
+              <dd>CAMS, 24 hours ahead</dd>
+            </div>
+          </dl>
         </div>
 
         <table className="la-table">
@@ -303,49 +367,124 @@ function Evidence() {
   );
 }
 
-function Close() {
+function Team() {
   return (
-    <section id="team" className="la-section la-close">
+    <section className="la-section la-close">
       <div className="la-wrap">
         <div className="la-close-call">
-          <h2 className="la-h2">Check the air before your next walk</h2>
+          <h1 className="la-h2">Check the air before your next walk</h1>
           <div className="la-actions">
             <a href="#/map" className="la-button">Open the live map</a>
             <a href="#/route" className="la-button la-button-quiet">Plan a cleaner route</a>
           </div>
         </div>
         <div className="la-team">
-          <p>Built by {TEAM.join(", ")}. Supervisor Adilet Yerkin.</p>
-          <p className="la-muted">Machine learning final project, December 2026.</p>
+          <h2 className="la-h3">Who made it</h2>
+          <ul>
+            {TEAM.map((name) => <li key={name}>{name}</li>)}
+          </ul>
+          <p className="la-muted">Supervisor Adilet Yerkin. Machine learning final project, December 2026.</p>
         </div>
       </div>
     </section>
   );
 }
 
-export default function Landing() {
+// Вкладки шапки. Подчёркивание переезжает под выбранную вкладку
+function Tabs({ page }) {
+  const list = useRef(null);
+  const [bar, setBar] = useState(null);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const link = list.current?.querySelector('[aria-current="page"]');
+      if (!link) return;
+      setBar({ left: link.offsetLeft, width: link.offsetWidth });
+      link.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    document.fonts?.ready.then(measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [page]);
+  return (
+    <ul ref={list} className="la-tabs">
+      {PAGES.map((p) => (
+        <li key={p.id}>
+          <a href={hrefOf(p.id)} aria-current={p.id === page ? "page" : undefined}>{p.label}</a>
+        </li>
+      ))}
+      {bar && <li aria-hidden="true" className="la-tabs-bar" style={{ transform: `translateX(${bar.left}px)`, width: bar.width }} />}
+    </ul>
+  );
+}
+
+// Свайп влево или вправо на телефоне переходит к соседнему разделу. Ползунок часов свайпом не считается
+function useSwipe(page) {
+  const start = useRef(null);
+  const i = PAGES.findIndex((p) => p.id === page);
+  return {
+    onTouchStart(e) {
+      if (e.target.closest("input, button, .la-table")) return;
+      const t = e.touches[0];
+      start.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+    },
+    onTouchEnd(e) {
+      const s = start.current;
+      start.current = null;
+      if (!s) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - s.x;
+      const dy = t.clientY - s.y;
+      if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || Date.now() - s.time > 700) return;
+      const target = PAGES[i + (dx < 0 ? 1 : -1)];
+      if (target) window.location.hash = hrefOf(target.id);
+    },
+  };
+}
+
+export default function Landing({ page = "forecast" }) {
+  const [theme, toggleTheme] = useTheme();
   const forecast = useForecast();
+  const swipe = useSwipe(page);
+  // Без View Transitions страница въезжает сама (класс la-page-in), с ними анимацией занимается браузер
+  const [animated] = useState(() => !document.startViewTransition);
+
+  // Новый раздел открывается сверху
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [page]);
+
   return (
     <div className="la">
       <a href="#la-main" className="la-skip">Skip to content</a>
       <header className="la-nav">
         <nav aria-label="Main" className="la-wrap la-nav-row">
           <a href="#/" className="la-wordmark">AlmatyAir</a>
-          <ul>
-            {NAV.map((n) => (
-              <li key={n.href}><a href={n.href}>{n.label}</a></li>
-            ))}
-          </ul>
-          <a href="#/map" className="la-button la-button-small">Open the map</a>
+          <Tabs page={page} />
+          <div className="la-nav-end">
+            <button type="button" className="la-icon-button" onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
+              {theme === "dark" ? <Sun aria-hidden="true" size={18} /> : <Moon aria-hidden="true" size={18} />}
+            </button>
+            <a href="#/map" className="la-button la-button-small">Open the map</a>
+          </div>
         </nav>
       </header>
-      <main id="la-main">
-        <Hero forecast={forecast} />
-        <Why />
-        <Tools layer={forecast.layer} />
-        <Method />
-        <Evidence />
-        <Close />
+      <main id="la-main" key={page} className={`la-main ${animated ? "la-page-in" : ""}`} {...swipe}>
+        {page === "forecast" && (
+          <>
+            <Hero forecast={forecast} theme={theme} />
+            <Why />
+          </>
+        )}
+        {page === "how" && (
+          <>
+            <Tools layer={forecast.layer} theme={theme} />
+            <Method />
+            <Results />
+          </>
+        )}
+        {page === "team" && <Team />}
       </main>
       <footer className="la-footer">
         <div className="la-wrap">

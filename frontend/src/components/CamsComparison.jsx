@@ -73,7 +73,7 @@ function ErrorByHorizon({ period, active, onActive }) {
               strokeLinecap="round"
             />
             {period.mae[s.id].map((v, i) => (
-              <circle key={i} cx={x(i)} cy={y(v)} r={tip === i ? 4.5 : 3} fill={s.color} stroke="white" strokeWidth="1.5" />
+              <circle key={i} cx={x(i)} cy={y(v)} r={tip === i ? 4.5 : 3} fill={s.color} style={{ stroke: "var(--panel)" }} strokeWidth="1.5" />
             ))}
           </g>
         ))}
@@ -144,11 +144,11 @@ export default function CamsComparison() {
       </div>
 
       <dl className="grid grid-cols-2 gap-2">
-        <div className="rounded-lg border bg-card p-2.5">
+        <div className="readout">
           <dt className="text-xs text-muted-foreground">AlmatyAir, a day ahead</dt>
           <dd className="font-data text-lg font-medium">{ours.toFixed(1)}<span className="text-xs font-normal text-muted-foreground"> µg/m³</span></dd>
         </div>
-        <div className="rounded-lg border bg-card p-2.5">
+        <div className="readout">
           <dt className="text-xs text-muted-foreground">CAMS, a day ahead</dt>
           <dd className="font-data text-lg font-medium">{cams.toFixed(1)}<span className="text-xs font-normal text-muted-foreground"> µg/m³</span></dd>
         </div>

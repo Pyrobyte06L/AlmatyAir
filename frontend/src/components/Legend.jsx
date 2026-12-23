@@ -2,7 +2,7 @@ import { colorStops, gradient } from "@/lib/colors";
 
 const pmTitle = <>PM<sub>2.5</sub>, µg/m³</>;
 
-export default function Legend({ title = pmTitle, stops = colorStops, format, note = "Faded cells have few sensors nearby." }) {
+export default function Legend({ title = pmTitle, stops = colorStops, format, note = "Paler areas have few sensors nearby." }) {
   const last = stops.length - 1;
   const label = format ?? ((value, i) => (i === last ? `${value}+` : value));
   return (

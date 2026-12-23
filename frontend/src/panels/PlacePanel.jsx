@@ -140,7 +140,7 @@ function Reasons({ hours, selected }) {
 // Блок, для которого бэкенд ещё не отдаёт данных
 function Pending({ title, text }) {
   return (
-    <section className="space-y-1 rounded-lg border border-dashed p-3">
+    <section className="readout space-y-1">
       <h3 className="text-sm font-semibold">{title}</h3>
       <p className="text-sm text-muted-foreground">{text}</p>
     </section>
@@ -258,12 +258,12 @@ export default function PlacePanel({ health, point, onHourChange, onReleaseChang
 
           {range && (
             <dl aria-label="Next 24 hours" className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg border bg-card p-3">
+              <div className="readout">
                 <dt className="text-xs text-muted-foreground">Cleanest hour, 24 h</dt>
                 <dd className="font-data text-sm">{formatHour(range.cleanest.time_utc)}</dd>
                 <dd className="text-sm">{range.cleanest.pm25} µg/m³</dd>
               </div>
-              <div className="rounded-lg border bg-card p-3">
+              <div className="readout">
                 <dt className="text-xs text-muted-foreground">Dirtiest hour, 24 h</dt>
                 <dd className="font-data text-sm">{formatHour(range.dirtiest.time_utc)}</dd>
                 <dd className="text-sm">{range.dirtiest.pm25} µg/m³</dd>
@@ -283,7 +283,7 @@ export default function PlacePanel({ health, point, onHourChange, onReleaseChang
                     ) : (
                       <span className="flex items-center gap-2">
                         <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: pmColor(d.pm25) }} />
-                        <span className="font-data">{d.pm25}</span>
+                        <span className="font-data">{d.pm25.toFixed(1)}</span>
                         <span className="w-36 text-muted-foreground">{shortBand(d.pm25).toLowerCase()}</span>
                       </span>
                     )}
@@ -297,7 +297,7 @@ export default function PlacePanel({ health, point, onHourChange, onReleaseChang
           )}
 
           {area ? (
-            <section className="space-y-1 rounded-lg border bg-card p-3">
+            <section className="readout space-y-1">
               <h3 className="text-sm font-semibold">This area</h3>
               {/* В имени кластера среднее по всему типу районов. Тут показываем только тип: ниже свои числа ячейки */}
               {area.cluster && <p className="text-sm">District type: {area.cluster.name.split(":")[0].toLowerCase()}</p>}

@@ -47,8 +47,9 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* AlmatyAir: цвета интерфейса (бирюза Большого Алматинского озера). Цвета шкалы PM2.5 — отдельно, в src/lib/colors.js,
-   чтобы интерфейс не путался с данными. Основной #0e7c8c: белый текст на нём даёт контраст ~4.9:1 */
+/* AlmatyAir, сервис: цвета с ролями, как на лицевой странице. Снег — фон панели, тень хребта (ink) — текст
+   и навигационная полоса, бирюза Большого Алматинского озера — действия и выбор, охра — только районы-смог.
+   Цвета шкалы PM2.5 — отдельно, в src/lib/colors.js, чтобы интерфейс не путался с данными */
 :root {
     --background: #f3f6f7;
     --foreground: #14232d;
@@ -58,64 +59,82 @@
     --popover-foreground: #14232d;
     --primary: #0e7c8c;
     --primary-foreground: #ffffff;
-    --secondary: #dff1f2;
+    --secondary: #dcefef;
     --secondary-foreground: #0a5f6b;
     --muted: #e6ecee;
     --muted-foreground: #4a5a63;
-    --accent: #dff1f2;
+    --accent: #dcefef;
     --accent-foreground: #0a5f6b;
-    --destructive: #dc2626;
-    --border: #cfd8dc;
-    --input: #cfd8dc;
+    --destructive: #c2261d;
+    --border: #d3dcdf;
+    --input: #c5d0d4;
     --ring: #0e7c8c;
     --chart-1: #0e7c8c;
     --chart-2: #0ea5e9;
     --chart-3: #4a5a63;
     --chart-4: #94a3b8;
     --chart-5: #14232d;
-    --radius: 0.75rem;
-    --sidebar: #f8fafc;
+    --radius: 0.4rem;
+    /* Полоса вкладок слева — тень хребта; на ней светлый текст */
+    --rail: #14232d;
+    --rail-foreground: #c3cfd4;
+    --rail-hover: #1f3340;
+    --panel: #f6f8f9;
+    --night: rgb(20 35 45 / 0.09);
+    --pin-ring: #ffffff;
+    --pin-b: #14232d;
+    --sidebar: #f6f8f9;
     --sidebar-foreground: #14232d;
     --sidebar-primary: #0e7c8c;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #dff1f2;
+    --sidebar-accent: #dcefef;
     --sidebar-accent-foreground: #0a5f6b;
-    --sidebar-border: #cfd8dc;
+    --sidebar-border: #d3dcdf;
     --sidebar-ring: #0e7c8c;
 }
 
+/* avoid-ai-design-ignore: C9 — светлые цвета ниже сравниваются с тёмным фоном этой же темы, не со снегом */
+/* Ночь: графит, как город под дымкой после заката, без синевы. Бирюза светлее, чтобы читалась на тёмном;
+   на светлой бирюзе — тёмный текст. Контраст основного текста ~14:1, приглушённого ~7:1 */
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --background: #121413;
+    --foreground: #e7ecea;
+    --card: #1e2220;
+    --card-foreground: #e7ecea;
+    --popover: #1e2220;
+    --popover-foreground: #e7ecea;
+    --primary: #3fb6c5;
+    --primary-foreground: #0b1a1c;
+    --secondary: #1b3a3e;
+    --secondary-foreground: #9adbe3;
+    --muted: #252a28;
+    --muted-foreground: #a3aca9;
+    --accent: #1b3a3e;
+    --accent-foreground: #9adbe3;
+    --destructive: #f0786c;
+    --border: #2e3432;
+    --input: #3a413e;
+    --ring: #3fb6c5;
+    --chart-1: #3fb6c5;
+    --chart-2: #38bdf8;
+    --chart-3: #a3aca9;
+    --chart-4: #6b7572;
+    --chart-5: #e7ecea;
+    --rail: #0c0e0d;
+    --rail-foreground: #9aa3a0;
+    --rail-hover: #1a1e1c;
+    --panel: #171a19;
+    --night: rgb(255 255 255 / 0.07);
+    --pin-ring: #121413;
+    --pin-b: #e7ecea;
+    --sidebar: #171a19;
+    --sidebar-foreground: #e7ecea;
+    --sidebar-primary: #3fb6c5;
+    --sidebar-primary-foreground: #0b1a1c;
+    --sidebar-accent: #1b3a3e;
+    --sidebar-accent-foreground: #9adbe3;
+    --sidebar-border: #2e3432;
+    --sidebar-ring: #3fb6c5;
 }
 
 @layer base {
@@ -137,28 +156,204 @@
 }
 
 /* Подложка карты в оттенках серого: цвета OSM (зелёные парки, жёлтые дороги) не спорят со шкалой PM2.5.
-   Фильтр только на слое тайлов, сетка прогноза остаётся цветной */
+   В тёмной теме те же тайлы, но инвертированы: тёмные кварталы, светлые улицы. Фильтр только на тайлах */
 .leaflet-tile-pane {
     filter: grayscale(1) contrast(0.9) brightness(1.05);
 }
+.dark .leaflet-tile-pane {
+    filter: grayscale(1) invert(1) brightness(0.82) contrast(0.92);
+}
+.leaflet-container {
+    background: var(--background);
+    font-family: var(--font-sans);
+}
 
-/* Точки A и B: на карте (divIcon Leaflet) и в кнопках панели */
+/* Плавное поле PM2.5: браузер сглаживает картинку при увеличении, ячеек не видно */
+.pm-field {
+    image-rendering: auto;
+}
+
+/* Кнопки масштаба и подпись источников в цветах интерфейса, а не стандартные белые Leaflet */
+.leaflet-bar {
+    border: 1px solid var(--border) !important;
+    border-radius: var(--radius) !important;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.12) !important;
+    overflow: hidden;
+}
+.leaflet-bar a {
+    width: 34px !important;
+    height: 34px !important;
+    line-height: 32px !important;
+    background: var(--panel) !important;
+    color: var(--foreground) !important;
+    border-bottom: 1px solid var(--border) !important;
+}
+.leaflet-bar a:last-child {
+    border-bottom: none !important;
+}
+.leaflet-bar a:hover {
+    background: var(--muted) !important;
+}
+.leaflet-bar a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.leaflet-control-attribution {
+    background: color-mix(in oklab, var(--panel) 85%, transparent) !important;
+    color: var(--muted-foreground) !important;
+}
+.leaflet-control-attribution a {
+    color: var(--foreground) !important;
+}
+
+/* Точки A и B: буква на ножке, точка выбора — кружок у основания. Тот же кружок с буквой — в кнопках панели */
+.pin {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+.pin-label,
 .route-pin {
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 2px solid #ffffff;
     border-radius: 9999px;
-    color: #ffffff;
     font-weight: 600;
-    box-shadow: 0 1px 4px rgb(15 23 42 / 0.4);
+    line-height: 1;
 }
-.route-pin-a { background: #0e7c8c; }
-.route-pin-b { background: #334155; }
+.pin-label {
+    width: 26px;
+    height: 26px;
+    border: 2px solid var(--pin-ring);
+    font-size: 13px;
+}
+.pin-stem {
+    width: 2px;
+    height: 9px;
+    background: var(--pin-ring);
+}
+.pin-foot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    border: 2px solid var(--pin-ring);
+}
+.pin-a .pin-label,
+.pin-a .pin-foot,
+.route-pin-a {
+    background: var(--primary);
+    color: var(--primary-foreground);
+}
+.pin-b .pin-label,
+.pin-b .pin-foot,
+.route-pin-b {
+    background: var(--pin-b);
+    color: var(--background);
+}
+
+/* Выбранное место (вкладка Place): кольцо с точкой; контур ячейки 500 м рисует сама карта */
+.probe {
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    border: 2px solid var(--foreground);
+    background: var(--pin-ring);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+.probe span {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--foreground);
+}
+.place-cell {
+    stroke: var(--foreground);
+}
+
+/* Значение под курсором */
+.map-probe {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 500;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    font-size: 13px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
+}
+.map-probe-note {
+    font-size: 11px;
+    color: var(--muted-foreground);
+}
+
+/* Название сервиса тем же шрифтом, что на лицевой странице */
+.wordmark {
+    font-family: "Unbounded Variable", var(--font-sans);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--foreground);
+}
+
+/* Шкала часов под картой */
+.hour-strip {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.14);
+}
+.hour-track {
+    background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+.hour-night {
+    background: var(--night);
+}
+.hour-tick {
+    height: 6px;
+    background: color-mix(in oklab, var(--foreground) 22%, transparent);
+}
+.hour-handle {
+    background: var(--primary);
+    box-shadow: 0 0 0 2px var(--panel);
+}
+
+/* Показатель в панели: подпись и число без рамки-карточки, группы отделяет тонкая линия сверху */
+.readout {
+    border-top: 1px solid var(--border);
+    padding-top: 0.5rem;
+}
 
 /* Пока выбираем точку, курсор над картой — прицел */
 .picking .leaflet-container {
     cursor: crosshair;
+}
+
+/* Выделение текста и полосы прокрутки — в цветах интерфейса */
+::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+}
+.app-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+}
+
+/* Без анимаций, если человек их отключил */
+@media (prefers-reduced-motion: reduce) {
+    .leaflet-zoom-anim .leaflet-zoom-animated {
+        transition: none !important;
+    }
 }
 
 /* Плавная прокрутка по якорям лицевой страницы, если человек не просил убрать анимации */

@@ -14,7 +14,16 @@
   --display: "Unbounded Variable", "Fira Sans", system-ui, sans-serif;
   --body: "Fira Sans", system-ui, sans-serif;
   --data: "Fira Code", ui-monospace, monospace;
+  --on-glacier: #ffffff;
+  --ridge-back: #c3cfd4;
+  --ridge-front: #2b3d48;
+  --ridge-snow: #f3f6f7;
+  --chart-base: #9fb0b8;
+  --up: #c2261d;
 
+  /* Подвал всегда внизу окна: на короткой странице (Team) под ним не остаётся пустой полосы */
+  display: flex;
+  flex-direction: column;
   min-height: 100dvh;
   background: var(--snow);
   color: var(--ink);
@@ -23,12 +32,33 @@
   line-height: 1.6;
 }
 
+/* Ночная тема: графитовый город под дымкой, хребет — силуэт с лунным снегом, смог светится охрой от фонарей.
+   Переключается кнопкой в шапке (src/lib/theme.js), выбор общий с сервисом */
+.dark .la {
+  --snow: #121413;
+  --snow-deep: #1a1d1c;
+  --ink: #e7ecea;
+  --ink-soft: #a3aca9;
+  --rule: #2e3432;
+  --haze: #a08452;
+  --haze-ink: #d9c29a;
+  --glacier: #3fb6c5;
+  --glacier-deep: #8fd8e0;
+  --on-glacier: #0b1a1c;
+  --ridge-back: #232826;
+  --ridge-front: #343d3a;
+  --ridge-snow: #cfd8d5;
+  --chart-base: #5d6a67;
+  --up: #f0786c;
+}
+
 .la ::selection {
   background: var(--glacier);
-  color: #ffffff;
+  color: var(--on-glacier);
 }
 
 .la a:focus-visible,
+.la button:focus-visible,
 .la input:focus-visible {
   outline: 3px solid var(--glacier);
   outline-offset: 3px;
@@ -47,7 +77,7 @@
   z-index: 60;
   padding: 8px 14px;
   background: var(--ink);
-  color: #ffffff;
+  color: var(--snow);
   border-radius: 6px;
 }
 .la-skip:focus {
@@ -65,7 +95,7 @@
 .la-nav-row {
   display: flex;
   align-items: center;
-  gap: 32px;
+  gap: 28px;
   height: 64px;
 }
 .la-wordmark {
@@ -76,21 +106,64 @@
   color: var(--ink);
   text-decoration: none;
 }
-.la-nav ul {
+
+/* Вкладки разделов: подчёркивание переезжает под выбранную */
+.la-tabs {
+  position: relative;
   display: flex;
-  gap: 24px;
+  gap: 4px;
   margin: 0 auto 0 0;
   padding: 0;
   list-style: none;
+  align-self: stretch;
 }
-.la-nav ul a {
+.la-tabs a {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 12px;
   color: var(--ink-soft);
   text-decoration: none;
   font-size: 0.95rem;
+  white-space: nowrap;
   transition: color 160ms ease-out;
 }
-.la-nav ul a:hover {
+.la-tabs a:hover {
   color: var(--ink);
+}
+.la-tabs a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.la-tabs-bar {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--glacier);
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1), width 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.la-nav-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.la-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 160ms ease-out;
+}
+.la-icon-button:hover {
+  background: var(--snow-deep);
 }
 
 /* Кнопки и ссылки */
@@ -101,7 +174,7 @@
   padding: 0 22px;
   border-radius: 6px;
   background: var(--glacier);
-  color: #ffffff;
+  color: var(--on-glacier);
   font-weight: 600;
   text-decoration: none;
   transition: background-color 160ms ease-out, transform 160ms ease-out;
@@ -119,7 +192,7 @@
 }
 .la-button-quiet:hover {
   background: var(--ink);
-  color: #ffffff;
+  color: var(--snow);
 }
 .la-button-small {
   min-height: 40px;
@@ -222,6 +295,22 @@
     color-mix(in oklab, var(--haze) 0%, transparent)
   );
 }
+.la-lid::before {
+  content: "";
+  position: absolute;
+  inset: 20% 0 25%;
+  background:
+    radial-gradient(ellipse 22% 60% at 15% 50%, color-mix(in oklab, var(--haze) 45%, transparent), transparent 70%),
+    radial-gradient(ellipse 18% 50% at 48% 40%, color-mix(in oklab, var(--haze) 38%, transparent), transparent 70%),
+    radial-gradient(ellipse 26% 55% at 82% 55%, color-mix(in oklab, var(--haze) 42%, transparent), transparent 70%);
+  background-size: 160% 100%;
+  animation: la-drift 48s ease-in-out infinite alternate;
+}
+@keyframes la-drift {
+  to {
+    background-position: 100% 0;
+  }
+}
 .la-lid span {
   position: absolute;
   left: max(24px, calc((100% - 1180px) / 2));
@@ -243,10 +332,25 @@
   margin: 0;
   margin-top: -70px;
 }
-.la-mosaic svg {
-  display: block;
+.la-field {
+  position: relative;
   width: 100%;
-  height: auto;
+  overflow: hidden;
+}
+.la-field img {
+  display: block;
+  image-rendering: auto;
+  user-select: none;
+  pointer-events: none;
+}
+/* Новый час проявляется поверх старого, смог «перетекает» */
+.la-field-new {
+  animation: la-fade 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes la-fade {
+  from {
+    opacity: 0;
+  }
 }
 .la-mosaic-empty {
   display: flex;
@@ -258,9 +362,6 @@
   color: var(--ink-soft);
   text-align: center;
   padding: 24px;
-}
-.la-tile {
-  transition: fill 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .la-readings {
   display: grid;
@@ -293,6 +394,31 @@
 .la-scrub p {
   margin: 0;
   font-size: 0.875rem;
+}
+.la-scrub-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.la-play {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 9999px;
+  background: var(--glacier);
+  color: var(--on-glacier);
+  cursor: pointer;
+  transition: background-color 160ms ease-out, transform 160ms ease-out;
+}
+.la-play:hover {
+  background: var(--glacier-deep);
+}
+.la-play:active {
+  transform: scale(0.96);
 }
 .la-scrub input[type="range"] {
   width: 100%;
@@ -359,6 +485,10 @@
   height: auto;
   border-radius: 8px;
 }
+.la-basin-smoke {
+  fill: var(--haze);
+  fill-opacity: 0.38;
+}
 .la-basin-label {
   font-family: var(--body);
   font-size: 15px;
@@ -393,7 +523,7 @@
   width: 100%;
   height: auto;
 }
-.la-tool-copy h3 {
+.la-tool-copy h2 {
   font-family: var(--display);
   font-weight: 600;
   font-size: 1.6rem;
@@ -412,18 +542,51 @@
 }
 .la-pin {
   font-family: var(--body);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
-  fill: #ffffff;
 }
-.la-soon {
-  margin: 0;
-  padding: 24px 0 0;
-  border-top: 1px solid var(--rule);
-  color: var(--ink-soft);
+.la-sketch-pin {
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
 }
-.la-soon strong {
-  color: var(--ink);
+.la-sketch-text {
+  font-family: var(--body);
+  font-size: 15px;
+  fill: var(--ink);
+}
+.la-sketch-up,
+.la-sketch-down {
+  font-family: var(--data);
+  font-size: 15px;
+}
+.la-sketch-up {
+  fill: var(--up);
+}
+.la-sketch-down {
+  fill: var(--glacier);
+}
+.la-night {
+  fill: var(--ink);
+  fill-opacity: 0.06;
+}
+/* Столбики растут от оси, маршрут прорисовывается — один раз, когда раздел открылся */
+.la-bar {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: la-grow 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes la-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.la-route-draw {
+  stroke-dasharray: 1;
+  animation: la-draw 1200ms 200ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes la-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
 }
 
 /* Как делается прогноз: одна линия с четырьмя остановками */
@@ -437,6 +600,7 @@
   counter-reset: step;
 }
 .la-pipeline li {
+  animation: la-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
   position: relative;
   padding: 36px 28px 0 0;
   border-top: 3px solid var(--ink);
@@ -511,10 +675,22 @@
   border-radius: 3px;
 }
 .la-swatch-base {
-  background: #9fb0b8;
+  background: var(--chart-base);
 }
 .la-swatch-model {
   background: var(--glacier);
+}
+.la-versus {
+  margin-top: 88px;
+  padding-top: 40px;
+  border-top: 1px solid var(--rule);
+}
+.la-versus .la-h3 {
+  margin: 0 0 8px;
+}
+.la-versus > p {
+  max-width: 60ch;
+  margin: 0;
 }
 .la-table {
   width: 100%;
@@ -568,10 +744,83 @@
 .la-team {
   padding-top: 32px;
 }
+.la-team .la-h3 {
+  margin: 0 0 12px;
+}
+.la-team ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 1.15rem;
+}
 .la-team p {
   margin: 0 0 4px;
 }
+
+/* Смена раздела: старая страница уходит в сторону, новая въезжает с другой.
+   Направление задаёт Root.jsx: вперёд по вкладкам — справа налево, назад — наоборот */
+.la-main {
+  flex: 1 0 auto;
+  view-transition-name: la-page;
+}
+::view-transition-old(la-page) {
+  animation: 150ms cubic-bezier(0.4, 0, 1, 1) both la-out-left;
+}
+::view-transition-new(la-page) {
+  animation: 380ms 90ms cubic-bezier(0.16, 1, 0.3, 1) both la-in-right;
+}
+/* Подчёркивание вкладки переезжает и во время перехода: у него своё имя, браузер двигает его сам */
+.la-tabs-bar {
+  view-transition-name: la-tab-bar;
+}
+::view-transition-group(la-tab-bar) {
+  animation-duration: 360ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+html[data-nav-dir="back"]::view-transition-old(la-page) {
+  animation-name: la-out-right;
+}
+html[data-nav-dir="back"]::view-transition-new(la-page) {
+  animation-name: la-in-left;
+}
+.la-page-in {
+  animation: la-in-right 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+html[data-nav-dir="back"] .la-page-in {
+  animation-name: la-in-left;
+}
+@keyframes la-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-48px);
+  }
+}
+@keyframes la-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(48px);
+  }
+}
+@keyframes la-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(64px);
+  }
+}
+@keyframes la-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-64px);
+  }
+}
+@keyframes la-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
 .la-footer {
+  border-top: 1px solid var(--rule);
   padding: 32px 0 48px;
   background: var(--snow-deep);
   color: var(--ink-soft);
@@ -602,12 +851,36 @@
   }
 }
 
-@media (max-width: 760px) {
-  .la-nav ul {
-    display: none;
-  }
+@media (max-width: 900px) {
   .la-nav-row {
-    justify-content: space-between;
+    flex-wrap: wrap;
+    height: auto;
+    gap: 0 16px;
+    padding-top: 10px;
+  }
+  .la-wordmark {
+    margin-right: auto;
+  }
+  .la-tabs {
+    order: 3;
+    flex: 1 0 100%;
+    height: 44px;
+    margin: 4px 0 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .la-tabs a {
+    padding: 0 10px;
+  }
+  /* Справа вкладки растворяются: видно, что строку можно прокрутить */
+  .la-tabs {
+    mask-image: linear-gradient(to right, #000 85%, transparent);
+  }
+}
+
+@media (max-width: 760px) {
+  .la-button-small {
+    display: none;
   }
   .la-hero-copy {
     padding-top: 40px;
@@ -670,9 +943,23 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .la-tile,
   .la-button,
-  .la-nav ul a {
+  .la-tabs a,
+  .la-tabs-bar,
+  .la-play {
     transition: none;
+  }
+  .la-lid::before,
+  .la-field-new,
+  .la-bar,
+  .la-route-draw,
+  .la-pipeline li,
+  .la-page-in {
+    animation: none;
+  }
+  ::view-transition-old(la-page),
+  ::view-transition-new(la-page),
+  ::view-transition-group(la-tab-bar) {
+    animation: none;
   }
 }
