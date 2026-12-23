@@ -1,40 +1,88 @@
 # AlmatyAir
 
+In winter Almaty sits under a lid of smog, and the air can differ several times between streets and between hours of the same evening. AlmatyAir forecasts PM2.5 for every 500 m of the city for the next 48 hours, shows why the forecast looks the way it does, and plans walks, runs and rides through the cleaner side of town.
+
+It is a machine learning final project (December 2026) built on classical ML only: LightGBM, scikit-learn, Isolation Forest and KMeans. The data comes from 146 AirGradient sensors via OpenAQ, ECMWF weather forecasts, Copernicus CAMS and OpenStreetMap.
+
+## What is on the site
+
+The site has three pages and a service with four tabs.
+
+| Page or tab | Address | What it does |
+| --- | --- | --- |
+| Forecast | `#/` | Live forecast for the whole city with a 48-hour player, and why smog collects in the basin |
+| How it works | `#/how` | The tools, how the forecast is made, test results and every model in the project |
+| Team | `#/team` | Who made it |
+| Map | `#/map` | Smooth PM2.5 field for any hour of the release, hour strip with night shading, district types from KMeans |
+| Route | `#/route` | Shortest route against a lower-exposure one, length limits, loops for a run, best time to leave |
+| Place | `#/place` | Forecast for one spot: 48 hours, reasons in plain words, days 3 to 7, yearly and winter averages, district type |
+| Quality | `#/quality` | Replay a past forecast with only the data known at that time, compare with sensors, compare with CAMS |
+
+Every page has a light and a dark theme. The choice is shared between the site and the service and kept in the browser.
+
 ## Quick start with Docker
 
-Works the same on Linux, Windows and macOS. You need Docker with Compose, this repository and the runtime archive from the team's Google Drive folder.
+This works the same on Linux, Windows and macOS. You need Docker with Compose, this repository and the runtime archive from the team's Google Drive folder.
 
 1. Clone the repository and open its folder.
 2. Unpack the runtime archive in the project root: `tar -xzf almatyair_runtime_YYYY-MM-DD.tar.gz`. It creates `data/processed/` and `artifacts/*.joblib`.
-3. Copy `.env.example` to `.env` and add your OpenAQ API key.
-4. Run `docker compose up -d --build`. The first build takes 5–10 minutes.
+3. Copy `.env.example` to `.env` and put your OpenAQ API key in it. A free key is in your account settings on explore.openaq.org.
+4. Run `docker compose up -d --build`. The first build takes 5 to 10 minutes.
 5. Open http://localhost:8088.
 
-`web` serves the site and the API. The React site is built inside the image, so Node.js is not needed on the host. `updater` refreshes AirGradient observations and publishes a new forecast at the start of every hour. Logs: `docker compose logs -f updater`. Stop: `docker compose down`.
+Two containers start. `web` serves the site and the API on port 8088; the React site is built inside the image, so you do not need Node.js. `updater` downloads fresh AirGradient readings and publishes a new forecast at the start of every hour, then catches up on hours it missed while the computer was off.
 
-Use one scheduler per data directory. If you previously installed the Linux
-user timer, run `systemctl --user disable --now almatyair-forecast.timer`
-before starting Compose. Let any running service finish. Otherwise the host
-checkout can acquire the shared lock first and Docker skips that hour.
+```sh
+docker compose logs -f updater                            # what the updater is doing
+docker compose exec updater python -m src.map_routing.update   # publish a forecast right now
+docker compose up -d --build                              # after pulling new code
+docker compose down                                       # stop everything
+```
 
-On Linux, the containers write files as UID 1000. If `id -u` shows a different number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
+Two things can trip you up:
 
-## Project layout
+* Run one scheduler per data folder. If you once installed the Linux user timer, turn it off with `systemctl --user disable --now almatyair-forecast.timer` before starting Compose, and let a running job finish. Otherwise the host checkout takes the shared lock first and Docker skips that hour.
+* On Linux the containers write files as UID 1000. If `id -u` prints another number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
+
+The basemap comes from OpenStreetMap tiles, so the browser needs internet access to show streets.
+
+## How the forecast is made
+
+1. Every hour the updater takes the last completed hours from 146 AirGradient sensors (OpenAQ reports them with a delay of 2 to 3 hours).
+2. A single LightGBM model (E6) forecasts PM2.5 at each sensor for 0 to 48 hours ahead, using lags, the time of day, the heating season, ECMWF IFS weather forecasts, neighbouring sensors and features of the place. Without fresh weather it falls back to E3, and without a model to the last measurement (E0).
+3. Inverse distance weighting spreads the sensor forecasts over 2,093 cells of 500 m.
+4. The release gets an ID and replaces the previous one at once. The map, routes and place forecasts all read the same release, so an update never mixes two forecasts.
+
+Every forecast uses only data that was available when it was issued: sensor hours that ended by then and weather runs published by issue time plus 10 minutes.
+
+| Model | What it does | Result |
+| --- | --- | --- |
+| M1 Calibration | Corrects low-cost sensors against reference stations | Improved Respublika (RMSE 5.90 to 5.17) but got worse on KBTU and Qapparov, so it did not transfer to AirGradient and raw readings are used |
+| M2 Forecast | LightGBM for 0 to 48 hours at each sensor, daily models for days 3 to 7 | October to December test: 6 h MAE 19.7 against 30.1 for persistence, 24 h MAE 22.1 against 28.4. Day ahead against CAMS: 22.4 against 29.3 |
+| M3 Mapping | Spreads sensor values over the 500 m grid | IDW 6.16, LightGBM 6.66, Random Forest 6.81 on hidden stations |
+| M4 Sensor faults | Isolation Forest on spikes, offsets and flat readings against nearby sensors | Fresh week 13 to 22 December: precision 0.90, recall 0.87 on injected faults. It misses most days of a real long fault at KBTU, so flags are for review |
+| District types | KMeans on daily and seasonal pollution profiles | Three types, silhouette 0.30 |
+
+Details: [comparison with CAMS](docs/forecast-e7.md), [forecast errors](docs/forecast-quality.md), [M4 evaluation](docs/m4-fault-detection.md), [project plan](docs/PLAN.md). Metrics and charts are in [reports/figures](reports/figures).
+
+## Repository layout
 
 | Where | What | Shared via |
 | --- | --- | --- |
-| `src/`, `tests/`, `docs/`, `reports/` | Code, tests, plan, metrics and figures | Git |
-| `frontend/` | React site (Vite, Tailwind CSS, shadcn/ui, JavaScript) | Git |
+| `src/collectors/` | Downloads from OpenAQ, Open-Meteo (weather and CAMS) and OpenStreetMap | Git |
+| `src/processing/`, `src/features/` | Cleaning, audits and the features for every model | Git |
+| `src/models/` | M1 to M4, KMeans, inference, backtests and experiments | Git |
+| `src/map_routing/` | FastAPI, the hourly updater, releases, routing, place forecasts and the Quality replay | Git |
+| `frontend/` | The site: React 19, Vite, Tailwind CSS, shadcn/ui, Leaflet | Git |
+| `tests/`, `docs/`, `reports/` | Tests, plan and write-ups, metrics and figures | Git |
 | `data/processed/`, `artifacts/*.joblib` | Prepared tables, street graphs and trained models | Runtime archive in Google Drive |
-| `data/raw/`, `artifacts/training/`, `artifacts/mlflow/`, `frontend/node_modules/`, `frontend/dist/` | Raw API caches, training caches, MLflow runs, npm packages and the site build | Not shared, rebuilt locally |
+| `data/raw/`, `artifacts/training/`, `artifacts/mlflow/`, `frontend/node_modules/`, `frontend/dist/` | API caches, training caches, MLflow runs, npm packages and the site build | Not shared, rebuilt locally |
 
-Data collection and model training run in the conda environment (Python 3.11, `requirements.txt`), not in Docker. The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py`. `python -m src.models.forecast_final` retrains E6 on all data (`hourly_final.joblib`). The original December comparison in `reports/figures/backtest_by_*.csv` used revised observations and E6-only rows. Those historical figures do not measure live performance. See the station backtest below.
+`.env`, `data/` and `artifacts/` never go into git. All time keys are UTC; Asia/Almaty is used only for features and for display.
 
-## Frontend development
+## Working on the site
 
-The site is in `frontend/` (React 19, Vite, Tailwind CSS, shadcn/ui). All API
-calls are in `frontend/src/lib/api.js`. You need Node.js 22 or newer. Keep
-Docker running for the API and start Vite with live reload:
+All API calls are in `frontend/src/lib/api.js`. You need Node.js 22 or newer. Keep Docker running for the API and start Vite with live reload:
 
 ```sh
 cd frontend
@@ -42,54 +90,24 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. Vite forwards API requests to http://127.0.0.1:8088.
-To update the site on port 8088, run `docker compose up -d --build`. Without
-Docker, `npm run build` creates `frontend/dist/`, and FastAPI serves it at `/`
-when the folder exists.
+Open http://localhost:5173. Vite forwards API requests to http://127.0.0.1:8088. To update the site on port 8088, run `docker compose up -d --build`. Without Docker, `npm run build` creates `frontend/dist/`, and FastAPI serves it at `/` when the folder exists.
 
-## Optional time-of-day comparison
+A few files worth knowing: `src/lib/field.js` turns the 500 m grid into the smooth PM2.5 field, `src/lib/layers.js` decides what each map layer shows, `src/lib/theme.js` keeps the light or dark theme, and `src/pages/Landing.jsx` holds the three site pages. Text on the site is in English; comments in the code are in Russian.
 
-The [standalone HTML report](reports/time_of_day.html) compares four hourly
-specialists with frozen global E6. This is an opt-in experiment, not a change
-to the default forecasts. It uses **target** time in Asia/Almaty: morning
-[07:00, 10:00), day [10:00, 17:00), evening [17:00, 21:00), night otherwise.
+## Working with data and models
 
-With the existing E6 hourly cache, frozen hourly bundle, observed network,
-station catalog, geography and archived IFS runs already in place, run offline:
+Data collection and training run in an isolated Python 3.11 environment (the team uses conda), not in Docker. Run every script from the repository root as `python -m src.<package>.<module>`.
 
 ```sh
-python -m src.models.time_of_day
-python -m unittest discover -s tests -v
-python -m src.models.time_of_day_evaluation
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests
 ```
 
-The first command only trains the four specialists in `artifacts/time_of_day/`.
-The comparison writes [separate CSVs and charts](reports/figures/time_of_day)
-and logs to the local MLflow experiment `M2_TimeOfDay`. The October–December
-window is retrospective: it was already scored for E6. Do not tune on it.
-
-For station inference use `src.models.time_of_day_inference.batch(issue,
-observations, geography, weather)` with the same inputs as the original hourly
-batch. The return value is a single DataFrame for h=0 through 48, including
-the assigned period, actual method and top-three contributions. Missing weather
-uses the original E3 fallback. Daily models, grid publication and the default
-entry point are not affected.
-
-## Backend models
-
-Run from the repository root in an isolated **Python 3.11** environment.
-Install with `python -m pip install -r requirements.txt`. The [project plan](docs/PLAN.md)
-defines the time splits and acceptance criteria. Do not use a random row split.
+The [project plan](docs/PLAN.md) defines the time splits and acceptance criteria. Never use a random row split.
 
 ### Inputs
 
-Unpack the team archive into `data/` (not `src/data/`). Keep the original
-`processed/locations.parquet` and `raw/openaq_hours/*.parquet`. No OpenAQ key
-or re-download is needed for offline training. Keep all credentials in the local
-`.env` only. Use an [OSM extract](https://download.geofabrik.de/asia/kazakhstan.html)
-at `data/raw/osm/kazakhstan.osm.pbf` for the large building and industrial layers.
-OSMnx caches boundary, road and power queries. The weather archive is resumable;
-finish it before comparing models. Do not run two collectors on the same range.
+Unpack the team archive into `data/` (not `src/data/`). Keep the original `processed/locations.parquet` and `raw/openaq_hours/*.parquet`. Offline training needs no OpenAQ key and no re-download. Keep credentials in the local `.env` only. For the large building and industrial layers, put an [OSM extract](https://download.geofabrik.de/asia/kazakhstan.html) at `data/raw/osm/kazakhstan.osm.pbf`. OSMnx caches boundary, road and power queries. The weather archive can resume after a break; finish it before comparing models, and do not run two collectors on the same range.
 
 ```sh
 python -m src.collectors.weather archive
@@ -102,10 +120,7 @@ python -m src.processing.eda
 python -m unittest discover -s tests
 ```
 
-The observed tables preserve missing targets in `data/processed/observed/`.
-The original interpolated tables are not training targets. Station and grid
-features are joined from `geography.parquet` by location ID (negative for cells).
-All time keys are UTC. Local days and calendar features use Asia/Almaty.
+The observed tables in `data/processed/observed/` keep missing targets as missing. The older interpolated tables are not training targets. Station and grid features are joined from `geography.parquet` by location ID; grid cells have negative IDs.
 
 ### Training and tracking
 
@@ -118,25 +133,15 @@ python -m src.models.clusters
 python -m src.models.faults
 ```
 
-The calibration transfer check failed on Qapparov. This snapshot uses observed
-AirGradient readings, not Clarity corrections. Reassess this decision if an
-updated calibration passes transfer. M1, M3 and M4 include their own holdout
-reports; do not tune on those reports. M2 selects by September validation MAE
-(hourly priority: h=0–6). Run `python -m src.models.evaluation` **once** after
-freezing the selection and completing the weather archive through the test period.
-Training uses a disk-backed matrix; scratch files and fitted joblib bundles live
-under `artifacts/`. Only load locally trained, trusted bundles.
+M2 is selected by September validation MAE, with priority on horizons 0 to 6 hours. Run `python -m src.models.evaluation` once, after the selection is frozen and the weather archive covers the test period. The October to December test for M2 and the M4 test have already been opened, so do not tune on them; compare new models on data after 12 December 2026 with the station backtest below. Training uses a disk-backed matrix, and scratch files and fitted bundles live under `artifacts/`. Only load bundles you trained yourself or got from the team.
 
-View runs locally with
-`mlflow ui --backend-store-uri sqlite:///artifacts/mlflow/tracking.db`.
-This is a training database, **not** the updater's publication database.
-See [reports/figures](reports/figures) for tracked comparisons and plots.
+The service uses the forecast bundle named by `SERVICE_FORECAST` in `src/config.py` (currently `hourly`, the reported E6 trained until 31 August 2026). `python -m src.models.forecast_final` retrains E6 on all data as `hourly_final.joblib`; on the fresh week it was 3 to 9% worse, so it stays an experiment.
+
+MLflow runs are local to each computer. View them with `mlflow ui --backend-store-uri sqlite:///artifacts/mlflow/tracking.db`. This is the training database, not the updater's publication store.
 
 ### M4 station diagnostics
 
-Use the matching `artifacts/faults.joblib` bundle (schema 2) or regenerate it
-with `python -m src.models.faults`. The legacy four-feature estimator lacks
-thresholds. Run from the repository root with local AirGradient data.
+Use the matching `artifacts/faults.joblib` bundle (schema 2) or train it again with `python -m src.models.faults`. The old four-feature estimator has no thresholds.
 
 ```python
 from src.models.faults import detect, fresh_values
@@ -147,172 +152,94 @@ if values is not None:
     print(flags[flags.flagged | flags.reference_flagged].tail(20))
 ```
 
-Each row covers one station and UTC day with at least 12 paired hours.
-The primary flag targets spikes, persistent offsets and flat signals.
-The reference flag preserves the previous six-feature detector for review.
-A score is an anomaly ranking, not a probability. Keep both flags separate
-and review raw readings before excluding sensors. See the
-[M4 evaluation](docs/m4-fault-detection.md) for transfer limits on KBTU.
+Each row is one station and UTC day with at least 12 paired hours. The primary flag looks for spikes, persistent offsets and flat signals; the reference flag keeps the previous six-feature detector for comparison. A score ranks anomalies and is not a probability, so look at the raw readings before excluding a sensor.
 
 ### Forecast contract
 
-`src.models.inference.batch(issue, observations, geography, weather, cams=None)`
-returns hourly station, daily station and hourly grid DataFrames. Supply a
-timezone-aware hour, a wide UTC station matrix of readings available by T+10 min,
-geography indexed by location ID, and forecast runs in the format returned by
-`src.features.forecast.load_runs`. Supply all station columns, even if missing.
-The current target is [T,T+1h); T itself is never an observed input. A missing
-weather forecast triggers E3. Unsupported grid cells have no PM2.5 estimate.
-SHAP values explain model output, not physical causes.
+`src.models.inference.batch(issue, observations, geography, weather, cams=None)` returns hourly station, daily station and hourly grid DataFrames. Pass a timezone-aware hour, a wide UTC station matrix of readings available by T+10 min (all station columns, even empty ones), geography indexed by location ID, and weather runs in the format of `src.features.forecast.load_runs`. The current target is the hour [T, T+1h); T itself is never an observed input. A missing weather forecast switches to E3, and grid cells without nearby sensors get no estimate. SHAP values explain the model's output, not physical causes.
 
-* Historical sensor arrival times are unavailable: the primary simulation assumes
-  the last completed hour is available. Validation also simulates 1–2 hours of delay.
-* [Open-Meteo Single Runs](https://open-meteo.com/en/docs/single-runs-api):
-  ECMWF IFS, simulated publication at initialization +6h, with +8h sensitivity.
-  Historical runs may include hindcasts. ERA5 is not future forecast weather.
-* [CAMS via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) provides
-  a continuous history without release times. It is **not** a verified historical
-  forecast. The [offline E7 experiment](docs/forecast-e7.md) uses
-  [Open-Meteo Single Runs](https://open-meteo.com/en/docs/single-runs-api)
-  from CAMS Global (Copernicus / ECMWF) in `data/processed/cams_single.parquet`.
-  Release availability is simulated. Run `python -m src.collectors.cams_single`
-  and then `python -m src.models.forecast_e7` with each stage in order
-  (`train`, `evaluate`, `report`). This leaves the deployed E6 artifact intact.
-* [EPA PM2.5 categories](https://aqs.epa.gov/aqsweb/documents/codetables/aqi_breakpoints.html)
-  are daily categories. Hourly category agreement is a concentration-band proxy,
-  not a regulatory AQI. Day labels use complete local days only.
-* Heating flags use the Almaty city announcements for [October 2025](https://www.gov.kz/org/almaty/press/news/details/1082126),
-  [April 2026](https://www.gov.kz/org/almaty/press/news/details/1194183?lang=ru)
-  and [October 2026](https://www.gov.kz/org/almaty/press/news/details/1307530?lang=ru).
+Some assumptions behind the numbers:
 
-Sources: OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF/Copernicus
-ERA5 and CAMS, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
-via OSMnx and Geofabrik. OSM features describe the extract date, not historical road changes.
+* Historical sensor arrival times are unknown, so the main simulation assumes the last completed hour is available. Validation also tries delays of 1 to 2 hours.
+* ECMWF IFS runs come from [Open-Meteo Single Runs](https://open-meteo.com/en/docs/single-runs-api) and count as published 6 hours after initialization (8 hours as a sensitivity check). ERA5 is never used as future weather.
+* [CAMS via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) gives a continuous history without release times, so it is not a verified historical forecast. The [E7 experiment](docs/forecast-e7.md) uses CAMS Global single runs instead: run `python -m src.collectors.cams_single`, then `python -m src.models.forecast_e7` with `train`, `evaluate` and `report` in that order. The deployed E6 stays untouched.
+* [EPA PM2.5 categories](https://aqs.epa.gov/aqsweb/documents/codetables/aqi_breakpoints.html) are daily categories. Hourly bands on the site are a guide, not a regulatory AQI.
+* Heating season dates follow the Almaty city announcements for [October 2025](https://www.gov.kz/org/almaty/press/news/details/1082126), [April 2026](https://www.gov.kz/org/almaty/press/news/details/1194183?lang=ru) and [October 2026](https://www.gov.kz/org/almaty/press/news/details/1307530?lang=ru).
 
-## Local map, A-to-B comparison and loops
+### Time-of-day experiment
 
-Run from the repository root with the project environment. Prepare the street
-data once. Create an active release by following
-[Publish a forecast for the map](#publish-a-forecast-for-the-map), then start
-FastAPI. An existing release is available as soon as the server starts.
+The [HTML report](reports/time_of_day.html) compares four specialists (morning, day, evening, night by target time in Almaty) with the frozen E6. It is an opt-in experiment and does not change the default forecasts. With the E6 cache, hourly bundle, observed network, station catalog, geography and IFS archive in place, run offline:
 
 ```sh
-python -m src.map_routing.streets --bbox 76.825 43.185 77.03 43.318
-python -m src.map_routing.basemap --bbox 76.825 43.185 77.03 43.318
-python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
+python -m src.models.time_of_day
+python -m unittest discover -s tests -v
+python -m src.models.time_of_day_evaluation
 ```
 
-Build the site once with `npm run build` in `frontend/`, or run `npm run dev`
-there (see [Frontend development](#frontend-development)). Open the **Route**
-tab, choose a travel mode, click A and B on the map, set the departure hour
-and minute and select **Compare routes**. Route distance starts and ends at the snapped points,
-within 100 m of each click. The shortest route is the reference. The algorithm
-tests alternative paths within a 25% detour and only shows a lower-exposure
-route if the estimated reduction is at least 1% with reliable coverage along
-both routes.
+The first command trains the specialists into `artifacts/time_of_day/`; the evaluation writes [CSVs and charts](reports/figures/time_of_day) and logs to the MLflow experiment `M2_TimeOfDay`. The October to December window was already scored for E6, so do not tune on it. For station inference use `src.models.time_of_day_inference.batch(issue, observations, geography, weather)`.
 
-For A → B, set **Route length** to **At most** for a strict upper limit or
-**About** (±10%) for a distance interval. The server returns the lowest estimated PM2.5 exposure
-among eligible candidates with reliable data. The 25% automatic detour rule
-only applies when the route length is **Any length**. If the shortest path
-exceeds the upper bound, the app shows the minimum distance. If a longer
-route is needed and the search finds no candidate in the interval, the app
-reports that separately. It never selects a route outside the requested range.
+## How the service works
 
-Select **Loop** to use just the start point and a total distance from 0.3 to
-50 km. Set the maximum lap count to 1, 2 or 3. The planner tests routes within
-±10% of the target and chooses the lowest estimated PM2.5 exposure among
-candidates with reliable coverage as the reference. Within 2% of that minimum,
-the planner prefers fewer significant turns over the whole trip and longer
-stretches between turns. Each lap follows the same streets and uses
-its own traversal times. The search discards layouts with more than 25%
-repeated distance within a lap. If only partial reliable coverage is available, the
-app labels that limitation. If the search finds no loop within tolerance, it
-reports that result without changing the requested distance.
+### Routes
 
-Exposure is the sum of PM2.5 × minutes along the path (µg·min/m³). Each portion
-uses its 500 m cell and the map hour at the actual time of traversal. A portion
-crossing an hour boundary uses both hours. The figure is a concentration-time
-measure. The search tests a limited set of candidates.
+Open the Route tab, pick walk, run or bike, click A and B on the map, set the departure and press Compare routes. Distances start and end at the nearest street points, within 100 m of each click.
 
-For the archived demo, run the following command if those hours exist in your
-AirGradient table. It replaces the active release with six historical IDW layers.
+The shortest route is the reference. The planner tries alternatives up to 25% longer and shows one only if its estimated exposure is at least 1% lower and both routes have reliable coverage. Exposure is the sum of PM2.5 × minutes along the path (µg·min/m³): each piece of street uses its 500 m cell and the forecast hour when you actually pass it, so a walk across an hour boundary uses both hours. Because a detour adds minutes of breathing, the shortest route is often also the cleanest, especially when smog covers the whole centre evenly.
 
-```sh
-python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hour 2026-12-15T01:00Z --hours 6
-```
+Route length can be Any length, At most (a strict limit) or About (±10%). With a limit the server picks the lowest exposure among routes inside the range; if even the shortest route is longer than the limit, the app says so and shows the minimum distance. It never returns a route outside the range.
 
-The site shows OpenStreetMap tiles in grayscale under the PM2.5 grid, so the
-browser needs internet access for the basemap. Access restrictions for
-pedestrians and bicycles apply in the corresponding routing graphs.
-`GET /streets` still returns the cached street geometry.
+Loop needs only a start point and a total distance from 0.3 to 50 km, done in 1, 2 or 3 laps. The planner tries loops within ±10% of the target, takes the lowest exposure with reliable coverage, and among loops within 2% of that prefers fewer turns and longer straight stretches. Layouts that repeat more than 25% of a lap are rejected.
 
-With a local, unfiltered OSM XML extract, append `--osm PATH.osm` to both
-the routing and basemap preparation commands. For a Geofabrik Kazakhstan PBF, use `osmium extract` with the same
-bounding box and convert the clipped extract to XML with `osmium cat`.
-Street data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-[Leaflet](https://leafletjs.com/) is installed as an npm package.
+Find the best time ranks up to three departures for today or tomorrow (07:00 to 22:00 Almaty time, or the whole day with Include overnight), at least an hour apart, with reliable coverage along each trip.
 
-### Best time to walk
+### Place
 
-Select **Find the best time** in the route planner, configure an A-to-B trip or a
-loop, and choose **Today** or **Tomorrow**. The planner ranks up to three
-route and departure pairs by estimated exposure, allows at least one hour
-between trips and requires reliable coverage along each trip. The default
-hours are 07:00–22:00 Almaty time. Enable **Include overnight** to use the
-full selected calendar day. The first recommendation is drawn immediately.
+Click anywhere on the map in the Place tab. The panel shows the forecast for that 500 m cell, the cleanest and dirtiest hours of the next day, days 3 to 7, and the main reasons behind each hour. The reasons come from SHAP values of the forecast model at the three nearest stations, grouped into plain words ("Smoke is stuck under a low layer of air", "Wind is carrying the smoke away") and weighted by distance. Below are the yearly and winter averages for the cell, how it ranks in the city, and its district type. The updater computes reasons and daily forecasts together with each release.
 
-`POST /route/best-time` takes `day`, `include_overnight`, optional `run_id` and
-a `route` object with `type` (`point-to-point` or `loop`) and the same route
-settings as the manual planner. It returns departure and arrival times, route
-GeoJSON and the forecast methods. E3 is labelled when present. If today's
-remaining time is too short, the interface offers to try tomorrow.
+### Quality
 
-### Publish a forecast for the map
+Choose a past hour in Almaty time and how many hours earlier the forecast was made (1 to 48). Compare with measurements rebuilds that forecast with only the data available then and draws it on the map, with Observed, Forecast and Error layers, MAE, bias and both peaks. Archive hours count as available on time because their OpenAQ release times are unknown; live hours count from the moment they were downloaded, so hours when the updater was off cannot be replayed. Below the replay is the comparison with CAMS by horizon.
 
-If you unpacked the runtime archive, the models and `geography.parquet` are already in place: skip the import below and go to refreshing observations.
-Keep the team's delivery in `artifacts-from-teammate/`. Import the trusted
-hourly and mapping bundles into the project's existing `artifacts/` directory.
-The importer also prepares `data/processed/geography.parquet`. If the delivery
-has no geography table, it recovers the E6 station features from the validation
-cache and adds the local 500 m grid for IDW. The original delivery, including
-reports, daily models, and training caches, can stay in place.
+### Publishing a forecast by hand
+
+The runtime archive already contains the models and `geography.parquet`. If you received a new delivery from the team instead, keep it in `artifacts-from-teammate/` and import it:
 
 ```sh
 python -m src.map_routing.forecast import-team artifacts-from-teammate
 ```
 
-Refresh the last completed AirGradient hours before publishing. For E6,
-capture an available ECMWF IFS run or supply a weather Parquet file in the
-`models` format. The following example uses the run available for the local
-demo on 18 December 2026. Use a recent run for subsequent releases.
+To run without Docker, prepare the street data once, publish a release and start FastAPI:
 
 ```sh
+python -m src.map_routing.streets --bbox 76.825 43.185 77.03 43.318
+python -m src.map_routing.basemap --bbox 76.825 43.185 77.03 43.318
 python -m src.map_routing.observations --hours 24
 python -m src.map_routing.forecast weather --run 2026-12-18T00:00Z
 python -m src.map_routing.forecast publish --weather data/processed/map_routing/ifs_2026121800.parquet
+python -m uvicorn src.map_routing.api:app --host 127.0.0.1 --port 8088
 ```
 
-The command uses the hourly part of `src.models.inference`, including the
-team spatial interpolation, and atomically publishes horizons 0–48.
-Without eligible forecast weather, the team bundle falls back to E3. The map
-shows the variants actually used. You can browse the map hour independently
-of the departure hour and minute. Live routing accepts future times within
-the active release. Add `--next-hour` to start the release at the next whole UTC
-hour using data already available, or `--issue` for a labelled historical replay.
+Use a recent weather run instead of 18 December. Add `--next-hour` to start the release at the next whole UTC hour, or `--issue` for a labelled historical replay. With a local OSM XML extract, append `--osm PATH.osm` to both street commands.
 
-### Hourly updates
+For an archived demo, this replaces the active release with six historical IDW layers, if those hours exist in your table:
 
-The updater publishes the current forecast before catching up on older hours.
-If OpenAQ returns empty or partial data, the backlog keeps the same window for
-up to three attempts on separate update cycles. Complete stations are reused
-from local data. If gaps remain after the third attempt, the updater logs the
-number of missing station-hours and advances to the next window.
+```sh
+python -m src.map_routing.release observed --observations data/processed/observed/sensor_hourly.parquet --hour 2026-12-15T01:00Z --hours 6
+```
 
-The following setup is an alternative for hosts without the Docker updater.
-Run these commands from the repository root with the project environment and
-an OpenAQ key in `.env`. On Linux with a user systemd session, install the timer
-and start one initial update.
+Without the team bundle you can train and publish the separate E3 reserve model:
+
+```sh
+python -m src.map_routing.forecast train-e3
+python -m src.map_routing.observations --hours 24
+python -m src.map_routing.forecast publish --demo-e3
+```
+
+### Hourly updates without Docker
+
+Each update refreshes a rolling 12-hour window from AirGradient, picks the newest complete ECMWF IFS run published by the start of the hour plus 10 minutes, and runs the existing weights. It saves a version in `data/processed/map_routing/releases/` and replaces `release.parquet` in one step; FastAPI picks it up on the next request. A failed publication leaves the previous release in place. If OpenAQ returns partial data, the backlog keeps the same window for up to three attempts, then logs the missing station-hours and moves on. Recovered hours keep their real download time, up to seven days of backlog per run.
+
+On Linux with a user systemd session:
 
 ```sh
 python -m src.map_routing.update --install-timer
@@ -321,113 +248,46 @@ systemctl --user list-timers almatyair-forecast.timer
 journalctl --user -u almatyair-forecast.service -n 40
 ```
 
-The timer starts every hour on the hour while the user service manager is
-running. Each job refreshes a rolling 12-hour window from AirGradient, selects
-the newest complete ECMWF IFS run observed by the start hour plus 10 minutes and
-runs the existing model weights. It records a version in
-`data/processed/map_routing/releases/` and atomically replaces
-`release.parquet`. FastAPI reads the new version on its next request. A failed
-publication leaves the previous release active. A missing weather run allows
-E3, and a failed AirGradient request can reuse observations that pass the
-freshness check. The job writes its inputs and result to the systemd journal.
-Only one updater can run at a time. On systems without systemd, run or schedule
-`python -m src.map_routing.update` directly.
-
-After the live publication attempt, the updater catches up on older AirGradient
-hours from its saved checkpoint (or the end of the local observation archive
-on first use). It retrieves up to seven days of backlog per run and retries a
-failed window on the next successful live refresh. Recovered measurements keep
-their actual download time. Hours absent from OpenAQ remain missing.
+On other systems, run or schedule `python -m src.map_routing.update` yourself. Only one updater can run at a time.
 
 ### Station backtest
 
-Run from the repository root with local data. Both commands work offline.
+Both modes work offline:
 
 ```sh
 python -m src.models.forecast_backtest --mode replay
 python -m src.models.forecast_backtest --mode published
 ```
 
-* **replay** compares persistence, `hourly` and `hourly_final` every six hours
-  at horizons 0, 1, 3, 6, 12, 24 and 48. The cutoff is issue + 10 minutes.
-  Only pre-evaluation history is assumed available. Later observations require
-  a recorded download time. At least three stations must have data from the
-  previous six hours. Missing or incomplete local IFS runs allow fallback.
-  A real publication can have an earlier cutoff.
-* **published** reads the first archived live station forecast per UTC issue
-  without loading weights. Each new live map gets a matching Parquet file in
-  `data/processed/map_routing/releases/stations/` with the same name, run and
-  grid IDs, timestamps, model filename and SHA-256, weather provenance, method
-  and PM2.5 for every station and horizon (0–48). Demo and replay runs are
-  excluded. Older maps cannot recover these values. Preserve both directories.
+`replay` compares persistence, `hourly` and `hourly_final` every six hours at horizons 0, 1, 3, 6, 12, 24 and 48, with a cutoff of issue plus 10 minutes. `published` scores the forecasts the service really published: every live release saves a station snapshot in `data/processed/map_routing/releases/stations/` with the same run and grid IDs, model file and SHA-256, weather runs, method and PM2.5 for every station and horizon. Keep both release folders; older maps cannot recover these values.
 
-Reports go to `reports/figures/backtest/<mode>/` (override the root with
-`--output`). `issues.csv` lists scheduled starts since 13 December 2026 UTC
-through the last observed hour. Unavailable includes hours before station
-logging began. With no eligible issues the score tables are omitted.
-In published mode, `publications.csv` also lists live maps from this period,
-including new releases beyond the last observed hour. Check for
-`awaiting_observations` while measurements catch up. A `map_only` release
-lacks a station snapshot. A `mismatch` means the snapshot disagrees with
-the map's issue, run ID, grid ID or mode. Only `eligible` pairs enter selection
-and individual stations may still lack measurements.
-`by_h.csv` and `by_period.csv` count all station slots for eligible starts
-through the last observed hour, including missing predictions. Coverage and
-method shares use all slots. MAE, RMSE and bias use the `n` pairs with a
-prediction and a measurement. Later revisions can change scores. Replay also
-writes `paired_by_h.csv` restricted to common pairs across all three models.
+Reports go to `reports/figures/backtest/<mode>/` (change the root with `--output`). `issues.csv` lists every scheduled start since 13 December 2026 UTC. In published mode `publications.csv` marks each release as `eligible`, `awaiting_observations`, `map_only` (no station snapshot) or `mismatch`, and only eligible pairs are scored. MAE, RMSE and bias use the pairs that have both a prediction and a measurement; coverage uses all slots.
 
-### Historical forecast evaluation
+## API
 
-Open the **Quality** tab. Choose a target date and hour in Almaty time and how
-many hours earlier the forecast was made (1–48). Hours that cannot be replayed
-are disabled. **Compare with measurements** recreates that forecast and draws
-it on the main map. Switch between **Observed**, **Forecast** and **Error**
-(forecast − observed: blue means too low, red too high). The panel shows MAE,
-bias and both peaks over the cells that have both values.
+`GET /health` lists the active release and its hours. Map and route requests carry the release ID, so a request made against an old release gets a 409 instead of mixed data.
 
-The replay runs the reported E6 model (`hourly`) and IDW in memory. Sensor
-hours must end by the forecast issue. Archive hours count as available on time,
-because historical OpenAQ release times are unknown. Live observations count
-from the time they were downloaded, so hours when the updater was offline
-cannot be replayed even after the backfill. The replay assumes the ECMWF cycle
-becomes available six hours after initialization and uses the existing
-issue-plus-ten-minute cutoff. The panel shows the model used, including E3 when
-eligible weather is unavailable. Replays use a separate weather cache and never
-publish a live map release.
+| Method and path | What it returns |
+| --- | --- |
+| `GET /health` | Active release, model, issue time and available hours |
+| `GET /map?time_utc=` | GeoJSON grid for one hour: PM2.5, coverage and support |
+| `GET /forecast?lat=&lon=` | 48 hours for the cell under the point, with reasons per hour and days 3 to 7 |
+| `GET /address-score?lat=&lon=` | Yearly and winter averages, place in the city, district type |
+| `GET /clusters` | District types from KMeans as GeoJSON cells |
+| `GET /streets` | Cached street geometry |
+| `POST /route` | One route with distance, duration and snapping offsets |
+| `POST /route/compare` | Shortest route, an optional lower-exposure route and the reduction; with `"distance": {"mode": "max" or "around", "km": N}` the best route inside the range |
+| `POST /route/loop` | A closed loop with per-lap and total distance, exposure and coverage |
+| `POST /route/best-time` | Up to three departures for today or tomorrow with routes and arrival times |
+| `GET /evaluation/range` | Hours that can be replayed |
+| `GET /evaluation/cells?target=&horizon=` | Replayed forecast with observed, forecast and error per cell, plus metrics |
 
-`GET /evaluation/range` returns the replayable target and issue hours as spans.
-`GET /evaluation/cells?target=...&horizon=...` returns GeoJSON cells with
-`observed`, `forecast` and `error`, plus the metrics.
+The server reads the active release and street graphs from `data/processed/map_routing/`. A new release needs no restart; new street graphs do.
 
-For a local demo without the team bundle, train and publish the separate E3
-reserve model on the local network archive. Its weights are kept apart from
-the team weights. It uses the E3 features and model parameters from `models`.
+## Data and credits
 
-```sh
-python -m src.map_routing.forecast train-e3
-python -m src.map_routing.observations --hours 24
-python -m src.map_routing.forecast publish --demo-e3
-```
+OpenAQ (AirGradient, Clarity, AirNow), Open-Meteo, ECMWF IFS and ERA5, Copernicus CAMS, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via OSMnx and Geofabrik, [Leaflet](https://leafletjs.com/). OSM features describe the extract date, not historical road changes. Pedestrian and bicycle access rules apply in the matching routing graphs.
 
-To publish an existing grid already exported by `inference.batch()`, use
-`python -m src.map_routing.release forecast --grid data/processed/grid_forecast.parquet
---geography data/processed/geography.parquet --issue 2026-12-15T06:00Z`.
+Forecasts are model estimates, not official air quality warnings.
 
-The server reads the active release and cached street graphs from
-`data/processed/map_routing/`. A new release is picked up without restarting.
-Map and route requests carry the release ID so an update cannot silently mix
-two forecasts. Restart the server after replacing the street graphs.
-`GET /health` lists the release and available hours. `GET /map` returns
-GeoJSON for the selected UTC hour, and `POST /route` returns a GeoJSON line
-with distance, duration and snapping offsets. `POST /route/compare` adds a
-timezone-aware `departure_utc` and returns the shortest reference, an optional
-lower-exposure route, coverage, time spent per hour and the estimated reduction. `POST /route/loop` takes
-`start`, `distance_km`, `max_laps`, the profile and the departure time. It
-returns a closed GeoJSON line, per-lap and total distance, exposure and coverage.
-
-For a constrained comparison, pass `"distance": {"mode": "max", "km": 10}`
-or `"distance": {"mode": "around", "km": 10}` in `POST /route/compare`.
-The backend returns `selected`, the applied bounds and the shortest reference.
-The site sends inputs and draws the returned GeoJSON. The updater publishes one
-forecast release per hour, and every route request is evaluated against that release.
+Built by Miroslav Sklyar, Denis Shamrikov and Yevgeniy Frolov. Supervisor Adilet Yerkin.
