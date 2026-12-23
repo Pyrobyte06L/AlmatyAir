@@ -1,12 +1,15 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import networkx as nx
 import numpy as np
 import pandas as pd
+from fastapi import HTTPException
 from shapely import LineString
 
+from src.map_routing import api
 from src.map_routing.release import TO_METRES, TO_WGS84, save_release
 from src.map_routing.routing import RouteError, Router
 
@@ -68,3 +71,57 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(result.loc[-3, "coverage"], "missing")
             with self.assertRaisesRegex(ValueError, "Duplicate"):
                 save_release(pd.concat([frame, frame]), first, "forecast", path)
+
+
+class PointForecastTests(unittest.TestCase):
+    def setUp(self):
+        self.issue = pd.Timestamp("2026-12-15T06:00Z")
+        self.x, self.y = TO_METRES.transform(76.93, 43.25)
+        self.hours = pd.date_range(self.issue, periods=49, freq="h")
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(folder) / "release.parquet"
+        self.enterContext(patch.object(api, "RELEASE", self.path))
+
+        frames = []
+        for cell_id, offset, pm25 in [(-1, 0, 12.34), (-2, 1000, 28.0)]:
+            lon, lat = TO_WGS84.transform(self.x + offset, self.y)
+            frames.append(pd.DataFrame({
+                "location_id": cell_id, "time_utc": self.hours, "lat": lat, "lon": lon,
+                "pm25": pm25, "reliable": 1, "support": 4,
+            }))
+        frames[0].loc[1, ["pm25", "reliable", "support"]] = [8.0, 0, 1]
+        frames[0].loc[2, ["pm25", "reliable", "support"]] = [np.nan, 0, 0]
+        self.grid = pd.concat(frames)
+        save_release(self.grid, self.issue, "forecast", self.path)
+
+    def forecast_at(self, x=0, y=0, run_id=None):
+        lon, lat = TO_WGS84.transform(self.x + x, self.y + y)
+        return api.point_forecast(lat, lon, run_id=run_id)
+
+    def test_returns_one_cells_full_series_with_coverage(self):
+        result = self.forecast_at(x=240, y=240)
+        self.assertEqual(result.cell_id, -1)
+        self.assertEqual(result.issue, self.issue)
+        self.assertEqual(result.run_id, api.health()["run_id"])
+        self.assertEqual([row.time_utc for row in result.hours], list(self.hours))
+        self.assertEqual(
+            [(row.pm25, row.coverage, row.support) for row in result.hours[:3]],
+            [(12.3, "reliable", 4), (8.0, "weak", 1), (None, "missing", 0)],
+        )
+        self.assertEqual(self.forecast_at(x=1000).hours[0].pm25, 28.0)
+
+    def test_rejects_point_in_grid_gap(self):
+        with self.assertRaises(HTTPException) as error:
+            self.forecast_at(x=500)
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_rejects_stale_run_id(self):
+        with self.assertRaises(HTTPException) as error:
+            self.forecast_at(run_id="stale")
+        self.assertEqual(error.exception.status_code, 409)
+
+    def test_rejects_observation_release(self):
+        save_release(self.grid, self.issue, "observed", self.path)
+        with self.assertRaises(HTTPException) as error:
+            self.forecast_at()
+        self.assertEqual(error.exception.status_code, 503)
