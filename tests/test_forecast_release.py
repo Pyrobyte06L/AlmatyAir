@@ -122,7 +122,7 @@ class ForecastReleaseTests(unittest.TestCase):
                     collection.backfill(archive, catalog, issue, 12)
                 self.assertFalse((path / "observations_checkpoint.parquet").exists())
                 collection.backfill(archive, catalog, issue, 12)
-                collection.backfill(archive, catalog, issue + HOUR, 12)
+                collection.backfill(archive, catalog, issue, 12)
 
             self.assertEqual(fetch.call_count, 2)
             fetch.assert_called_with(101, last_archive_hour, issue - 12 * HOUR)

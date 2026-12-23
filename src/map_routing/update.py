@@ -56,7 +56,7 @@ def update():
         locations = config.PROCESSED_DIR / "locations.parquet"
         LOG.info("Updating forecast for %s", issue)
         try:
-            collect_recent(archive, locations, issue, hours=LIVE_HOURS)
+            collect_recent(archive, locations, issue, hours=LIVE_HOURS, allow_empty=True)
         except (requests.RequestException, RuntimeError) as exc:
             LOG.warning("AirGradient refresh failed: %s. Checking cached observations.", exc)
             refreshed = False
