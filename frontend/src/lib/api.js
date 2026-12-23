@@ -4,7 +4,8 @@
 async function request(path, options = {}) {
   const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
   const body = await response.json().catch(() => ({}));
-  if (response.status === 404 && body.detail === "Not Found") return null;
+  // Без detail 404 отдаёт раздача сайта в Docker (такого пути у API нет), с «Not Found» — сам FastAPI
+  if (response.status === 404 && (!body.detail || body.detail === "Not Found")) return null;
   if (!response.ok) {
     // У ошибок проверки FastAPI detail — список, у остальных — строка
     const text = typeof body.detail === "string" ? body.detail : "Invalid request. Check the route settings.";
@@ -25,6 +26,10 @@ export const api = {
   loop: (payload) => post("/route/loop", payload),
   bestTime: (payload) => post("/route/best-time", payload),
   evaluationRange: () => request("/evaluation/range"),
-  evaluationCells: (target, horizon) => 
+  forecast: (lat, lon, runId) =>
+    request(`/forecast?lat=${lat}&lon=${lon}${runId ? `&run_id=${encodeURIComponent(runId)}` : ""}`),
+  addressScore: (lat, lon) => request(`/address-score?lat=${lat}&lon=${lon}`),
+  clusters: () => request("/clusters"),
+  evaluationCells: (target, horizon) =>
     request(`/evaluation/cells?target=${encodeURIComponent(target)}&horizon=${horizon}`),
 };

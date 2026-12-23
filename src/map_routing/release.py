@@ -137,6 +137,7 @@ def save_release(frame, issue, kind, path=RELEASE, metadata=None, archive=None, 
             pending.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
     print(f"{kind}: {len(signatures)} cells, {data.time_utc.nunique()} hours, release {data.run_id.iloc[0]}")
+    return data.run_id.iloc[0]
 
 
 def main():

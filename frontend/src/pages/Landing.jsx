@@ -31,7 +31,7 @@ const MODELS = [
   { name: "M1 Calibration", job: "Corrects low-cost sensors against reference stations", result: "Did not transfer to AirGradient, so raw readings are used" },
   { name: "M2 Forecast", job: "LightGBM for 0–48 hours at each sensor, daily models for days 3–7", result: "6 h error 19.7 vs 30.1 µg/m³ for persistence, Oct–Dec 2026" },
   { name: "M3 Mapping", job: "Spreads sensor values over the 500 m grid", result: "IDW 6.16 vs LightGBM 6.66 and Random Forest 6.81 on hidden stations" },
-  { name: "M4 Sensor faults", job: "Isolation Forest on readings compared with neighbours", result: "Precision 0.47, recall 0.59 on the test period" },
+  { name: "M4 Sensor faults", job: "Isolation Forest on spikes, offsets and flat readings against five nearby sensors", result: "Fresh week 13–22 Dec: precision 0.90, recall 0.87 on injected faults. Misses most days of a real long fault at KBTU, so flags are for review" },
   { name: "District types", job: "KMeans on daily and seasonal pollution profiles", result: "Three types of areas, silhouette 0.30" },
 ];
 
