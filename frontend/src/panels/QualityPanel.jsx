@@ -3,6 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import Legend from "@/components/Legend";
+import CamsComparison from "@/components/CamsComparison";
 import { api } from "@/lib/api";
 import { errorStops } from "@/lib/colors";
 import { formatHour } from "@/lib/time";
@@ -209,6 +210,8 @@ export default function QualityPanel({ result, view, onViewChange, onResult }) {
           </p>
         </section>
       )}
+
+      <CamsComparison />
     </div>
   );
 }
