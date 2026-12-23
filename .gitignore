@@ -229,3 +229,5 @@ artifacts/
 
 *.tar.gz
 *.zip
+# Статичные таблицы для сайта: в отличие от data/ в корне, их коммитим
+!frontend/src/data/
