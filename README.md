@@ -303,6 +303,12 @@ hour using data already available, or `--issue` for a labelled historical replay
 
 ### Hourly updates
 
+The updater publishes the current forecast before catching up on older hours.
+If OpenAQ returns empty or partial data, the backlog keeps the same window for
+up to three attempts on separate update cycles. Complete stations are reused
+from local data. If gaps remain after the third attempt, the updater logs the
+number of missing station-hours and advances to the next window.
+
 The following setup is an alternative for hosts without the Docker updater.
 Run these commands from the repository root with the project environment and
 an OpenAQ key in `.env`. On Linux with a user systemd session, install the timer
