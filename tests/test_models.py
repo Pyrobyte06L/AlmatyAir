@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -9,7 +10,11 @@ from src.features.spatial import interpolate
 from src.features.forecast import Builder, STATIC
 from src.models.forecast import origins, VAL, TEST, categories
 from src.models.inference import infer
-from src.processing.dataset import stations
+
+TEST_STATIONS = pd.DataFrame(
+    {"lat": 43.25, "lon": 76.90 + np.arange(6) * 0.01, "point_id": "center"},
+    index=pd.Index(range(6), name="location_id"),
+)
 
 
 class Safety(unittest.TestCase):
@@ -42,9 +47,10 @@ class Safety(unittest.TestCase):
                                  pm25_cams=[5, 80]))
         self.assertEqual(asof_runs(runs, t, t, cams=True)["center"].pm25_cams.iloc[0], 5)
 
-    def test_future_and_local_days(self):
+    @patch("src.features.forecast.stations", return_value=TEST_STATIONS)
+    def test_future_and_local_days(self, _stations):
         ix = pd.date_range(VAL-200*HOUR, periods=500, freq="h")
-        ids = stations().index[:6]
+        ids = pd.Index(range(6), name="location_id")
         geo = pd.DataFrame(0., index=ids, columns=STATIC)
         data = pd.DataFrame(5., index=ix, columns=ids)
         before = Builder(data, geo)
@@ -78,8 +84,9 @@ class Safety(unittest.TestCase):
         np.testing.assert_allclose(y, [9, 3, np.nan])
         self.assertEqual(list(methods), ["E4", "E3", "missing"])
 
-    def test_incomplete_local_day_has_no_target(self):
-        ids = stations().index[:6]
+    @patch("src.features.forecast.stations", return_value=TEST_STATIONS)
+    def test_incomplete_local_day_has_no_target(self, _stations):
+        ids = pd.Index(range(6), name="location_id")
         geo = pd.DataFrame(0., index=ids, columns=STATIC)
         ix = pd.date_range(VAL, periods=120, freq="h")
         data = pd.DataFrame(5., index=ix, columns=ids)
