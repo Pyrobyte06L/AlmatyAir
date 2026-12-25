@@ -72,7 +72,7 @@ function RouteLabel({ route, fraction, onSelect }) {
   const icon = L.divIcon({
     className: "route-time" + (route.style.dashArray ? " alternate" : ""),
     html: duration,
-    iconSize: [70, 30], iconAnchor: [35, 39],
+    iconSize: null, iconAnchor: [0, 39],
   });
   return <Marker position={[lat, lon]} icon={icon} title={duration} eventHandlers={{ click: () => onSelect(route.id) }} />;
 }

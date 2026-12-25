@@ -479,6 +479,11 @@
 }
 .travel-mode[aria-pressed=true] { color: var(--primary); }
 .route-time {
+    width: max-content;
+    min-width: 70px;
+    padding-inline: 10px;
+    white-space: nowrap;
+    translate: -50% 0;
     text-align: center;
     font-size: 15px;
     line-height: 26px;
