@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HourPicker, MinutePicker, Segmented } from "@/components/Pickers";
 import { api } from "@/lib/api";
 import { formatHour, formatTime } from "@/lib/time";
 import { PROFILES, ROUTE_STYLES, formatDuration, formatKm } from "@/lib/routing";
@@ -329,40 +330,25 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
       </section>
 
       {loop ? (
-        <section className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1 text-sm font-medium">
+        <section className="grid grid-cols-2 items-end gap-2">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
             Total distance, km
             <input type="number" className={fieldClass} min={0.3} max={50} step={0.5} value={loopKm}
               onChange={(e) => { setLoopKm(Number(e.target.value)); clearResult(); }} />
           </label>
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Laps
-            <select className={fieldClass} value={maxLaps} onChange={(e) => { setMaxLaps(Number(e.target.value)); clearResult(); }}>
-              <option value={1}>1 lap only</option>
-              <option value={2}>Up to 2 laps</option>
-              <option value={3}>Up to 3 laps</option>
-            </select>
-          </label>
+          <Segmented label="Laps, at most" value={maxLaps} onChange={(v) => { setMaxLaps(v); clearResult(); }}
+            options={[{ id: 1, label: "1" }, { id: 2, label: "2" }, { id: 3, label: "3" }]} />
         </section>
       ) : (
-        <section className="space-y-1">
-          <div className="grid grid-cols-[1fr_6rem] gap-2">
-            <label className="flex flex-col gap-1 text-sm font-medium">
-              Route length
-              <select className={fieldClass} value={rule} onChange={(e) => { setRule(e.target.value); clearResult(); }}>
-                {DISTANCE_RULES.map((r) => (
-                  <option key={r.id} value={r.id}>{r.label}</option>
-                ))}
-              </select>
+        <section className="space-y-2">
+          <Segmented label="Route length" options={DISTANCE_RULES} value={rule} onChange={(v) => { setRule(v); clearResult(); }} />
+          {rule !== "auto" && (
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="number" className={`${fieldClass} w-24`} min={0.5} max={50} step={0.5} value={limitKm}
+                onChange={(e) => { setLimitKm(Number(e.target.value)); clearResult(); }} />
+              km
             </label>
-            {rule !== "auto" && (
-              <label className="flex flex-col gap-1 text-sm font-medium">
-                km
-                <input type="number" className={fieldClass} min={0.5} max={50} step={0.5} value={limitKm}
-                  onChange={(e) => { setLimitKm(Number(e.target.value)); clearResult(); }} />
-              </label>
-            )}
-          </div>
+          )}
           {rule !== "auto" && (
             <p className="text-xs text-muted-foreground">
               {rule === "around" ? `Allowed: ${km(limitKm * 900)}–${km(limitKm * 1100)} km` : `Maximum: ${km(limitKm * 1000)} km`}
@@ -382,37 +368,30 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
           ))}
         </div>
         {best ? (
-          <div className="grid grid-cols-2 items-end gap-2">
-            <label className="flex flex-col gap-1 text-sm font-medium">
-              Day
-              <select className={fieldClass} value={day} onChange={(e) => { setDay(e.target.value); clearResult(); }}>
-                <option value="today">Today</option>
-                <option value="tomorrow">Tomorrow</option>
-              </select>
-            </label>
-            <label className="flex h-9 cursor-pointer items-center gap-2 text-sm">
+          <div className="space-y-2">
+            <Segmented label="Day" value={day} onChange={(v) => { setDay(v); clearResult(); }}
+              options={[{ id: "today", label: "Today" }, { id: "tomorrow", label: "Tomorrow" }]} />
+            <label className="flex h-8 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 cursor-pointer accent-primary" checked={overnight}
                 onChange={(e) => { setOvernight(e.target.checked); clearResult(); }} />
               Include overnight
             </label>
           </div>
         ) : (
-          <div className="grid grid-cols-[1fr_5rem] gap-2">
-            <label className="flex flex-col gap-1 text-sm font-medium">
-              Hour, Almaty time
-              <select className={fieldClass} value={departureHour} disabled={!openHours.length}
-                onChange={(e) => { setDepartureHour(e.target.value); onHourChange(e.target.value); clearResult(); }}>
-                {openHours.map((h) => (
-                  <option key={h} value={h}>{formatHour(h)}</option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm font-medium">
-              Minute
-              <input type="number" className={fieldClass} min={minMinute} max={59} value={safeMinute}
-                onChange={(e) => { setMinute(Number(e.target.value)); clearResult(); }} />
-            </label>
-          </div>
+          openHours.length ? (
+            <div className="space-y-2">
+              <HourPicker hours={openHours} value={departureHour}
+                onChange={(h) => { setDepartureHour(h); setMinute(0); onHourChange(h); clearResult(); }} />
+              <MinutePicker value={safeMinute} min={minMinute} onChange={(m) => { setMinute(m); clearResult(); }} />
+              {departure && (
+                <p className="text-sm text-muted-foreground">
+                  Leave at <span className="font-data text-foreground">{formatHour(departure.toISOString())}</span>
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">The current forecast has no hours left to leave in. Wait for the next hourly update.</p>
+          )
         )}
       </section>
 
