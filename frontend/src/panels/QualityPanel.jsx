@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HourGrid, Segmented } from "@/components/Pickers";
 import { Skeleton } from "@/components/ui/skeleton";
 import Legend from "@/components/Legend";
 import CamsComparison from "@/components/CamsComparison";
@@ -128,34 +129,22 @@ export default function QualityPanel({ result, view, onViewChange, onResult }) {
 
       {windows && (
         <section aria-label="Hour to check" className="space-y-2">
-          <div className="grid grid-cols-[1fr_6rem] gap-2">
-            <label className="flex flex-col gap-1 text-sm font-medium">
-              Date
-              <input type="date" className={fieldClass} min={windows.first} max={windows.last} value={date}
-                onChange={(e) => setDate(e.target.value)} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm font-medium">
-              Hour
-              <select className={fieldClass} value={hour} onChange={(e) => setHour(Number(e.target.value))}>
-                {Array.from({ length: 24 }, (_, h) => {
-                  const ok = !blocker(windows, targetMs(date, h), horizon);
-                  return (
-                    <option key={h} value={h} disabled={!ok}>
-                      {String(h).padStart(2, "0")}:00{ok ? "" : " · no data"}
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-          </div>
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Forecast made
-            <select className={fieldClass} value={horizon} onChange={(e) => setHorizon(Number(e.target.value))}>
-              {HORIZONS.map((h) => (
-                <option key={h} value={h}>{h} h before</option>
-              ))}
-            </select>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Date
+            <input type="date" className={fieldClass} min={windows.first} max={windows.last} value={date}
+              onChange={(e) => setDate(e.target.value)} />
           </label>
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium">Hour</p>
+            {/* Часы без данных видны, но не нажимаются: сразу понятно, где в архиве пробелы */}
+            <HourGrid label="Hour" value={hour} onChange={setHour}
+              items={Array.from({ length: 24 }, (_, h) => {
+                const ok = !blocker(windows, targetMs(date, h), horizon);
+                return { id: h, label: `${String(h).padStart(2, "0")}:00`, disabled: !ok, title: ok ? undefined : "No sensor data for this hour" };
+              })} />
+          </div>
+          <Segmented label="Forecast made, hours before" value={horizon} onChange={setHorizon}
+            options={HORIZONS.map((h) => ({ id: h, label: `${h} h` }))} />
           <p className="text-xs text-muted-foreground">Almaty time. Hours with gaps in the sensor data are disabled.</p>
           {problem && <p role="status" className="text-sm text-destructive">{problem}</p>}
           <Button className="w-full cursor-pointer" disabled={Boolean(problem) || loading} onClick={compare}>
