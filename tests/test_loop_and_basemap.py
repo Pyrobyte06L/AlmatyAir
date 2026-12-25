@@ -114,6 +114,51 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(selected["exposure"], 100)
         self.assertEqual(selected["turns"], 5)
 
+
+class LoopOrderTests(unittest.TestCase):
+    """Форма круга проверяется по возрастанию дозы и только пока круг может победить."""
+
+    def plan(self, loops):
+        # loops: имя → (доза, доля надёжных данных, доля повторов). Графа нет, путь — просто метка.
+        path = {name: (SimpleNamespace(name=name, length=1000),) for name in loops}
+        checked = []
+
+        def score(legs, *_):
+            dose, share, _ = loops[legs[0].name]
+            return {"exposure": dose, "coverage_pct": share, "reliable_pct": share}
+
+        def reused(_router, legs, _retraced):
+            checked.append(legs[0].name)
+            return loops[legs[0].name][2]
+
+        def feature(legs, *_):
+            return {"geometry": {"coordinates": [[0, 0], [0, 0]]}, "properties": {"name": legs[0].name}}
+
+        router = SimpleNamespace(snap=lambda *_: None, feature=feature)
+        module = "src.map_routing.loops."
+        with patch(module + "candidates", return_value=[(1, path[name], 0) for name in loops]), \
+                patch(module + "reused_share", reused), patch(module + "measure_loop", return_value=(0, 1000)):
+            result = plan_loop(SimpleNamespace(router=router, score=score), None, 1000, 1,
+                               pd.Timestamp("2026-12-15T06:00Z"), 10)
+        return result["route"]["properties"]["name"], result["status"], checked
+
+    def test_dirty_loops_are_not_checked(self):
+        self.assertEqual(self.plan({"dirty": (150, 100, 0), "clean": (100, 100, 0)}),
+                         ("clean", "optimized", ["clean"]))
+
+    def test_badly_shaped_cleanest_loop_does_not_set_the_minimum(self):
+        self.assertEqual(self.plan({"twin": (100, 100, 0.9), "next": (110, 100, 0), "far": (120, 100, 0)}),
+                         ("next", "optimized", ["twin", "next"]))
+
+    def test_partial_data_picks_the_best_covered_valid_loop(self):
+        loops = {"low": (None, 40, 0), "twin": (None, 90, 0.9), "best": (None, 80, 0.2), "tie": (None, 80, 0.1)}
+        self.assertEqual(self.plan(loops), ("tie", "insufficient_coverage", ["twin", "best", "tie"]))
+
+    def test_partial_loop_is_used_when_reliable_ones_are_badly_shaped(self):
+        self.assertEqual(self.plan({"twin": (100, 100, 0.9), "partial": (None, 50, 0)})[:2],
+                         ("partial", "insufficient_coverage"))
+
+
 class ParallelShareTests(unittest.TestCase):
     # Туда по одной проезжей части, обратно по другой в 30 м: это не круг
     def test_out_and_back_on_two_carriageways_is_rejected(self):
