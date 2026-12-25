@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 import geopandas as gpd
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -21,7 +22,7 @@ from src.map_routing.basemap import BASEMAP, Basemap
 from src.map_routing.best_time import find_options, search_day
 from src.map_routing.distance import DistanceLimit
 from src.map_routing.exposure import CELL_SIZE, Exposure
-from src.map_routing import place
+from src.map_routing import place, tiles
 from src.map_routing.loops import plan_loop
 from src.map_routing.release import DIRECTORY, HOUR, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
@@ -79,6 +80,9 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="AlmatyAir Map", lifespan=lifespan)
+# Сетка PM2.5 в JSON сжимается примерно в 8 раз. Картинки и шрифты Starlette не трогает
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
+app.include_router(tiles.router)
 
 
 class PointInput(BaseModel):

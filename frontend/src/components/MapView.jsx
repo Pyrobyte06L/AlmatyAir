@@ -142,7 +142,8 @@ export default function MapView({ preview = false, bounds, layer, theme, opacity
   return (
     <div style={{ "--field-opacity": opacity }} role="region" aria-label="PM2.5 map of Almaty" className={`relative h-full w-full ${picking ? "picking" : ""}`}>
       <MapContainer scrollWheelZoom={!preview} dragging={!preview} bounds={bounds} zoomSnap={0.25} boundsOptions={{ padding: [24, 24] }} zoomControl={false} className="h-full w-full">
-        <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="© OpenStreetMap contributors · OpenAQ" />
+        {/* Плитки OSM идут через наш сервер: он хранит уже открытые (src/map_routing/tiles.py) */}
+        <TileLayer url="/tiles/{z}/{x}/{y}.png" maxZoom={19} attribution="© OpenStreetMap contributors · OpenAQ" />
         <ZoomControl position="topright" />
         <FieldOverlay field={field} />
 
