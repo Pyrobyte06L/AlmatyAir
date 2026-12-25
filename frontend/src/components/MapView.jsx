@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import { GeoJSON, MapContainer, Marker, Pane, Polygon, TileLayer, ZoomControl, useMap, useMapEvents } from "react-leaflet";
+import { formatDuration } from "@/lib/routing";
 import { buildGrid, cellRing, rasterize } from "@/lib/field";
 
 // Значки точек. Буква A или B стоит над ножкой, а сама точка — кружок у основания ножки:
@@ -30,15 +31,48 @@ function ClickHandler({ onClick }) {
   return null;
 }
 
-// Когда появился маршрут, показываем его целиком
-function FitToRoutes({ routes }) {
+// Учитываем реальную ширину панели и высоту карты после изменения размера окна.
+function FitToRoutes({ routes, bounds, collapsed }) {
   const map = useMap();
+  const initialized = useRef(false);
   useEffect(() => {
-    if (!routes.length) return;
-    const bounds = L.geoJSON(routes.map((r) => r.feature)).getBounds();
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16 });
-  }, [routes, map]);
+    const container = map.getContainer();
+    const panel = container.closest(".map-shell").querySelector(".map-card");
+    const target = routes.length ? L.geoJSON(routes.map(r => r.feature)).getBounds() : bounds;
+    function fit() {
+      map.invalidateSize();
+      if (!routes.length && initialized.current) return;
+      initialized.current = true;
+      const desktop = window.matchMedia("(min-width: 768px)").matches;
+      const left = desktop ? panel.getBoundingClientRect().right + 28 : 20;
+      const bottom = routes.length && container.clientWidth >= 1024 ? 120 : 32;
+      map.fitBounds(target, {
+        paddingTopLeft: [left, routes.length ? Math.min(108, container.clientHeight / 3) : 28],
+        paddingBottomRight: [desktop ? 64 : 30, bottom],
+        maxZoom: 16, animate: false,
+      });
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [routes, bounds, map, collapsed]);
   return null;
+}
+
+// У двух похожих путей смещаем плашки к разным участкам линии.
+function RouteLabel({ route, fraction, onSelect }) {
+  const coords = route.feature.geometry.coordinates;
+  const pos = (coords.length - 1) * fraction;
+  const start = coords[Math.floor(pos)];
+  const end = coords[Math.ceil(pos)];
+  const [lon, lat] = start.map((v, i) => v + (end[i] - v) * (pos % 1));
+  const duration = formatDuration(route.feature.properties.duration_s);
+  const icon = L.divIcon({
+    className: "route-time" + (route.style.dashArray ? " alternate" : ""),
+    html: duration,
+    iconSize: [70, 30], iconAnchor: [35, 39],
+  });
+  return <Marker position={[lat, lon]} icon={icon} title={duration} eventHandlers={{ click: () => onSelect(route.id) }} />;
 }
 
 // Плавное поле — одна картинка поверх подложки. При смене часа меняем только картинку, без мигания
@@ -94,7 +128,7 @@ function ProbeEvents({ field, onProbe }) {
 }
 
 // layer — слой поля из src/lib/layers.js: { key, data, value, alpha, color, label, categorical }
-export default function MapView({ bounds, layer, theme, points = {}, routes = [], picking, onMapClick }) {
+export default function MapView({ bounds, layer, theme, opacity, activeRoute, onSelect, collapsed, points = {}, routes = [], picking, onMapClick }) {
   const [probe, setProbe] = useState(null);
   const grid = useMemo(() => (layer ? buildGrid(layer.data) : null), [layer?.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const field = useMemo(() => {
@@ -104,8 +138,8 @@ export default function MapView({ bounds, layer, theme, points = {}, routes = []
   const placeRing = points.p && grid ? cellRing(grid, points.p.lat, points.p.lon) : null;
 
   return (
-    <div role="region" aria-label="PM2.5 map of Almaty" className={`relative h-full w-full ${picking ? "picking" : ""}`}>
-      <MapContainer bounds={bounds} boundsOptions={{ padding: [24, 24] }} zoomControl={false} className="h-full w-full">
+    <div style={{ "--field-opacity": opacity }} role="region" aria-label="PM2.5 map of Almaty" className={`relative h-full w-full ${picking ? "picking" : ""}`}>
+      <MapContainer bounds={bounds} zoomSnap={0.25} boundsOptions={{ padding: [24, 24] }} zoomControl={false} className="h-full w-full">
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="© OpenStreetMap contributors · OpenAQ" />
         <ZoomControl position="topright" />
         <FieldOverlay field={field} />
@@ -122,9 +156,13 @@ export default function MapView({ bounds, layer, theme, points = {}, routes = []
               style={{ color: theme === "dark" ? "#0d0f0e" : "#ffffff", weight: r.style.weight + 4, opacity: 0.9 }} />
           ))}
           {routes.map((r) => (
-            <GeoJSON key={`${r.id}-${r.version}-${theme}`} data={r.feature} interactive={false} style={routeStyle(r.style, theme)} />
+            <GeoJSON key={`${r.id}-${r.version}-${theme}`} data={r.feature}
+              eventHandlers={{ click: () => onSelect(r.id) }}
+              style={routeStyle({ ...r.style, weight: r.style.weight + (activeRoute === r.id ? 1 : -1) }, theme)} />
           ))}
         </Pane>
+        {routes.map((r, i) => <RouteLabel key={r.id} route={r} onSelect={onSelect}
+          fraction={routes.length === 1 ? 0.5 : i ? 0.35 : 0.65} />)}
 
         {["a", "b", "p"].map((key) =>
           points[key] ? (
@@ -133,7 +171,7 @@ export default function MapView({ bounds, layer, theme, points = {}, routes = []
         )}
         <ClickHandler onClick={onMapClick} />
         <ProbeEvents field={field} onProbe={setProbe} />
-        <FitToRoutes routes={routes} />
+        <FitToRoutes routes={routes} bounds={bounds} collapsed={collapsed} />
       </MapContainer>
 
       {probe && (

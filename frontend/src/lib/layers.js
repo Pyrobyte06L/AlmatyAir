@@ -24,7 +24,7 @@ function pmLabel(reliable) {
 }
 
 export function forecastLayer(layer, theme) {
-  const a = COVERAGE[theme];
+  const a = { reliable: 1, weak: COVERAGE[theme].weak / COVERAGE[theme].reliable };
   return {
     key: `${layer.run_id}-${layer.time_utc}-${theme}`,
     data: layer,

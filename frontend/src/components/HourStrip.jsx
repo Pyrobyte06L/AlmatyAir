@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { nightSpans } from "@/lib/sun";
@@ -36,6 +36,15 @@ export default function HourStrip({ hours, hour, onHourChange, compact = false }
   const last = hours.length - 1;
   const go = (i) => onHourChange(hours[Math.min(Math.max(i, 0), last)]);
   const now = times[index];
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.ceil((now - clock) / 60000);
+  const delay = [minutes >= 60 && `${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`]
+    .filter(Boolean).join(" ");
+  const relative = minutes > 0 ? `in ${delay}` : now + HOUR > clock ? "now" : "past";
 
   function fromPointer(e) {
     const box = track.current.getBoundingClientRect();
@@ -56,7 +65,7 @@ export default function HourStrip({ hours, hour, onHourChange, compact = false }
       <p className="text-xs text-muted-foreground">{dayLabel(now)}</p>
       <p className="flex items-baseline gap-2">
         <span className="font-data text-xl leading-tight">{timeLabel(now)}</span>
-        <span className="text-xs text-muted-foreground">{index === 0 ? "now" : `in ${index} h`}</span>
+        <span className="text-xs text-muted-foreground">{relative}</span>
       </p>
     </div>
   );
