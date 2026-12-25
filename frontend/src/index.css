@@ -6,7 +6,7 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Fira Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -47,9 +47,7 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* AlmatyAir, сервис: цвета с ролями, как на лицевой странице. Снег — фон панели, тень хребта (ink) — текст
-   и навигационная полоса, бирюза Большого Алматинского озера — действия и выбор, охра — только районы-смог.
-   Цвета шкалы PM2.5 — отдельно, в src/lib/colors.js, чтобы интерфейс не путался с данными */
+/* Лавандовые действия и нейтральные поверхности. Шкала прогноза в lib/colors.js. */
 :root {
     --background: #f3f6f7;
     --foreground: #14232d;
@@ -57,25 +55,25 @@
     --card-foreground: #14232d;
     --popover: #ffffff;
     --popover-foreground: #14232d;
-    --primary: #0e7c8c;
+    --primary: #6155ad;
     --primary-foreground: #ffffff;
-    --secondary: #dcefef;
-    --secondary-foreground: #0a5f6b;
+    --secondary: #eae7ff;
+    --secondary-foreground: #463888;
     --muted: #e6ecee;
     --muted-foreground: #4a5a63;
-    --accent: #dcefef;
-    --accent-foreground: #0a5f6b;
+    --accent: #eae7ff;
+    --accent-foreground: #463888;
     --destructive: #c2261d;
     --border: #d3dcdf;
     --input: #c5d0d4;
-    --ring: #0e7c8c;
-    --chart-1: #0e7c8c;
+    --ring: #6155ad;
+    --chart-1: #6155ad;
     --chart-2: #0ea5e9;
     --chart-3: #4a5a63;
     --chart-4: #94a3b8;
     --chart-5: #14232d;
     --radius: 0.4rem;
-    /* Полоса вкладок слева — тень хребта; на ней светлый текст */
+    /* Полоса вкладок — тень хребта; на ней светлый текст */
     --rail: #14232d;
     --rail-foreground: #c3cfd4;
     --rail-hover: #1f3340;
@@ -85,56 +83,53 @@
     --pin-b: #14232d;
     --sidebar: #f6f8f9;
     --sidebar-foreground: #14232d;
-    --sidebar-primary: #0e7c8c;
+    --sidebar-primary: #6155ad;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #dcefef;
-    --sidebar-accent-foreground: #0a5f6b;
+    --sidebar-accent: #eae7ff;
+    --sidebar-accent-foreground: #463888;
     --sidebar-border: #d3dcdf;
-    --sidebar-ring: #0e7c8c;
+    --sidebar-ring: #6155ad;
 }
 
-/* avoid-ai-design-ignore: C9 — светлые цвета ниже сравниваются с тёмным фоном этой же темы, не со снегом */
-/* Ночь: графит, как город под дымкой после заката, без синевы. Бирюза светлее, чтобы читалась на тёмном;
-   на светлой бирюзе — тёмный текст. Контраст основного текста ~14:1, приглушённого ~7:1 */
 .dark {
-    --background: #121413;
-    --foreground: #e7ecea;
-    --card: #1e2220;
-    --card-foreground: #e7ecea;
-    --popover: #1e2220;
-    --popover-foreground: #e7ecea;
-    --primary: #3fb6c5;
-    --primary-foreground: #0b1a1c;
-    --secondary: #1b3a3e;
-    --secondary-foreground: #9adbe3;
-    --muted: #252a28;
-    --muted-foreground: #a3aca9;
-    --accent: #1b3a3e;
-    --accent-foreground: #9adbe3;
+    --background: #191c28;
+    --foreground: #faf9ff;
+    --card: #282c3b;
+    --card-foreground: #faf9ff;
+    --popover: #282c3b;
+    --popover-foreground: #faf9ff;
+    --primary: #b4a7ff;
+    --primary-foreground: #161429;
+    --secondary: #413d60;
+    --secondary-foreground: #e1dbff;
+    --muted: #323647;
+    --muted-foreground: #c7c7d3;
+    --accent: #413d60;
+    --accent-foreground: #e1dbff;
     --destructive: #f0786c;
-    --border: #2e3432;
-    --input: #3a413e;
-    --ring: #3fb6c5;
-    --chart-1: #3fb6c5;
+    --border: #535566;
+    --input: #616476;
+    --ring: #b4a7ff;
+    --chart-1: #b4a7ff;
     --chart-2: #38bdf8;
-    --chart-3: #a3aca9;
+    --chart-3: #c7c7d3;
     --chart-4: #6b7572;
-    --chart-5: #e7ecea;
-    --rail: #0c0e0d;
-    --rail-foreground: #9aa3a0;
-    --rail-hover: #1a1e1c;
-    --panel: #171a19;
+    --chart-5: #faf9ff;
+    --rail: #222533;
+    --rail-foreground: #f5f3ff;
+    --rail-hover: #44465a;
+    --panel: #242838;
     --night: rgb(255 255 255 / 0.07);
-    --pin-ring: #121413;
-    --pin-b: #e7ecea;
-    --sidebar: #171a19;
-    --sidebar-foreground: #e7ecea;
-    --sidebar-primary: #3fb6c5;
-    --sidebar-primary-foreground: #0b1a1c;
-    --sidebar-accent: #1b3a3e;
-    --sidebar-accent-foreground: #9adbe3;
-    --sidebar-border: #2e3432;
-    --sidebar-ring: #3fb6c5;
+    --pin-ring: #191c28;
+    --pin-b: #fff0d4;
+    --sidebar: #242838;
+    --sidebar-foreground: #faf9ff;
+    --sidebar-primary: #b4a7ff;
+    --sidebar-primary-foreground: #161429;
+    --sidebar-accent: #413d60;
+    --sidebar-accent-foreground: #e1dbff;
+    --sidebar-border: #535566;
+    --sidebar-ring: #b4a7ff;
 }
 
 @layer base {
@@ -161,7 +156,8 @@
     filter: grayscale(1) contrast(0.9) brightness(1.05);
 }
 .dark .leaflet-tile-pane {
-    filter: grayscale(1) invert(1) brightness(0.82) contrast(0.92);
+    filter: grayscale(.9) invert(1) hue-rotate(180deg) brightness(1.45) contrast(.84);
+    opacity: .77;
 }
 .leaflet-container {
     background: var(--background);
@@ -299,7 +295,7 @@
 
 /* Название сервиса тем же шрифтом, что на лицевой странице */
 .wordmark {
-    font-family: "Unbounded Variable", var(--font-sans);
+    font-family: var(--font-sans);
     font-size: 17px;
     font-weight: 600;
     letter-spacing: -0.01em;
@@ -365,9 +361,9 @@
 /* Карта полностью под панелью, управление и легенда поверх тайлов */
 .map-shell :is(button, summary, select, input[type=range]):not(:disabled) { cursor: pointer; }
 .map-shell input { accent-color: var(--primary); }
-.map-shell .pm-field { opacity: var(--field-opacity) !important; }
-.dark .map-shell .leaflet-tile-pane { filter: grayscale(1) invert(1) brightness(1.12) contrast(.91); }
-.map-shell main:has(.route-tools) .leaflet-top { top: 56px; }
+.pm-field { opacity: var(--field-opacity) !important; }
+.dark .leaflet-container { background: #374565; }
+.map-shell main:has(.route-tools) .leaflet-top { top: 62px; }
 .map-chip, .map-card, .map-nav {
     box-shadow: 0 5px 24px #0003, 0 1px 5px #0002;
     border: 1px solid color-mix(in srgb, var(--foreground) 19%, transparent);
@@ -385,25 +381,68 @@
 .map-nav { z-index: 2; }
 .map-card { z-index: 1; }
 .map-nav [role=tab] { border-radius: 10px; }
+.la-wordmark::before, .dusk-brand::before {
+    content: "";
+    width: 2em;
+    height: 1em;
+    background: url("/peaks.svg") center / contain no-repeat;
+}
+.map-card, .map-chip, .map-nav {
+    backdrop-filter: blur(22px);
+    background-color: color-mix(in srgb, var(--panel) 89%, transparent);
+}
+.map-nav { background-color: color-mix(in srgb, var(--rail) 91%, transparent); }
+.map-card { background-image: radial-gradient(ellipse 95% 45% at top left, #ffae7859, transparent); }
+.map-chip, .map-nav [role=tab], .planner button[data-slot=button], .route-time { border-radius: 99px; }
+.route-tools ~ .map-chip { border-radius: 18px; }
 @media (min-width: 768px) {
-    .map-shell { --panel-x: 102px; --panel-width: clamp(305px, 32vw, 360px); }
-    .map-nav, .map-card {
-        position: absolute;
-        top: 16px;
-        border-radius: 18px;
-        max-height: calc(100dvh - 32px);
+    .map-shell { --panel-x: 1.6vw; --panel-width: clamp(325px, 30vw, 420px); }
+    .map-nav, .map-card { position: absolute; left: var(--panel-x); }
+    .map-nav {
+        top: 18px;
+        width: auto;
+        flex-direction: row;
+        align-items: center;
+        border-radius: 99px;
+        padding: 7px;
     }
-    .map-nav { left: 12px; max-height: calc(100dvh - 32px); overflow-y: auto; }
-    .map-card { left: var(--panel-x); width: var(--panel-width); }
+    .dusk-brand {
+        align-items: center;
+        gap: .5em;
+        font-size: clamp(17px,1.55vw,24px);
+        font-weight: 600;
+        color: white;
+        border-right: 1px solid #ffffff60;
+        padding: 0 1em 0 .55em;
+        margin-right: .4em;
+    }
+    .map-nav [role=tab] { padding: .53em 1.1em; font-size: clamp(14px,1.25vw,18px); }
+    .map-nav [role=tab] svg, .map-card .wordmark { display: none; }
+    .map-card {
+        top: 94px;
+        max-height: calc(100dvh - 112px);
+        width: var(--panel-width);
+        border-radius: 23px;
+        overflow: hidden;
+    }
+    .map-card header { padding: 4px 12px; }
+    .map-card[data-expanded=true] { max-height: calc(100dvh - 112px); }
     .map-card[data-collapsed=true] { width: auto; }
     .map-card[data-collapsed=true] header { padding: 5px; border: 0; }
-    .map-card[data-collapsed=true] :is(a,.theme-toggle) { display: none; }
+    .map-card[data-collapsed=true] .theme-toggle { display: none; }
+    .map-shell[data-tab=route] .map-card { overflow-y: auto; }
+    .map-shell[data-tab=route] .app-scroll { overflow: visible; flex: none; }
+    .map-shell[data-tab=route] .map-card[data-collapsed=false] header {
+        position: absolute; right: 4px; top: 12px; border: none; z-index: 1;
+    }
+    .map-shell[data-tab=route] .planner > :first-child:not(fieldset),
+    .planner fieldset > div:first-child { padding-right: 75px; min-height: 36px; }
+    .route-tools { top: 22px; right: var(--panel-x); }
     .hour-dock { left: calc(var(--panel-x) + var(--panel-width) + 16px); }
-    .map-shell:has([data-collapsed=true]) .hour-dock { left: 156px; }
+    .map-shell:has([data-collapsed=true]) .hour-dock { left: 90px; }
 }
 @media (min-width: 768px) and (max-width: 960px) {
-    .map-shell { --panel-x: 80px; }
-    .map-nav { width: 64px; left: 8px; padding-inline: 4px; }
+    .map-nav [role=tab] { padding-inline: .65em; }
     .route-tools .map-chip { font-size: 12px; padding: 8px; }
 }
 .planner { display: grid; gap: 12px; }
@@ -484,4 +523,35 @@
     .planner .route-result { gap: 2px; }
     .planner fieldset > button:last-child { position: sticky; bottom: 0; opacity: 1; }
     .planner fieldset > button:last-child:disabled { background: var(--muted); color: var(--muted-foreground); }
+}
+
+.planner:has(.route-result) { gap: 6px; }
+.planner:has(.route-result) > button:first-child {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    margin-bottom: 5px;
+}
+.planner:has(.route-result) h2 {
+    color: var(--foreground);
+    font-size: clamp(24px, 2.55vw, 36px);
+    letter-spacing: -.04em;
+    line-height: 1.15;
+    font-weight: 450;
+}
+.planner:has(.route-result) [role=status] { margin-bottom: 8px; }
+.planner .route-result, .planner [aria-pressed=true].route-result,
+.planner:has(.route-result) details summary {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    padding: 11px 2px;
+}
+.route-result strong { font-size: 1.8rem; font-weight: 450; }
+.planner .route-result:hover { background: #8884; }
+@media (max-height: 760px), (max-width: 767px) {
+    .planner .route-result, .planner [aria-pressed=true].route-result,
+    .planner:has(.route-result) details summary { padding-block: 5px; gap: 3px; }
+    .planner:has(.route-result) { gap: 3px; }
+    .route-result strong { font-size: 1.35rem; }
 }

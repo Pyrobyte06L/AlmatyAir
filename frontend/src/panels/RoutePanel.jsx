@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, RotateCcw, Bike, Footprints, PersonStanding, ArrowUpDown, ArrowLeft, SlidersHorizontal, ChevronRight, Check } from "lucide-react";
+import { LoaderCircle, RotateCcw, Bike, Footprints, PersonStanding, ArrowUpDown, ArrowLeft, ArrowRight, SlidersHorizontal, ChevronRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Departure from "@/components/Departure";
 import { Segmented } from "@/components/Pickers";
@@ -119,7 +119,7 @@ function RouteCard({ title, tone, properties, active, onSelect }) {
         <strong className="text-2xl">{formatDuration(properties.duration_s)}</strong>
         {formatKm(properties.distance_m)}
       </span>
-      <span className="flex justify-between border-t pt-1 text-sm">
+      <span className="flex justify-start gap-3 text-muted-foreground text-sm">
         {properties.mean_pm25 == null ? "PM2.5 estimate incomplete" :
           <>Avg. PM2.5 <span>{properties.mean_pm25.toFixed(1)} µg/m³</span></>}
       </span>
@@ -198,7 +198,10 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
   const results = cards.length > 0;
   useEffect(() => {
     const scroll = panel.current?.closest(".app-scroll");
-    if (scroll) scroll.scrollTop = 0;
+    if (scroll) {
+      scroll.scrollTop = 0;
+      scroll.closest(".map-card")?.scrollTo(0, 0);
+    }
     if (results) panel.current.focus({ preventScroll: true });
   }, [results]);
 
@@ -450,7 +453,7 @@ export default function RoutePanel({ health, mode, onModeChange, points, picking
         {!best && <Button className="h-11 w-full text-base font-semibold" onClick={() => {
           setSchedule({ ...schedule, mode: "best" });
           clearResult();
-        }}>Find a better time</Button>}
+        }}>Find a better time <ArrowRight /></Button>}
       </>}
     </div>
   );

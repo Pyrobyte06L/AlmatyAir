@@ -1,0 +1,105 @@
+/* Оформление главной Dusk. Панорама и сводка выпуска образуют первый экран.
+   Подключается из Landing.jsx, открыть #/ в браузере. */
+.la-wordmark { display: flex; align-items: center; gap: .6em; font-size: clamp(20px,2vw,34px); }
+.la-tabs { margin-inline: auto; }
+.la-tabs a { font-size: clamp(15px,1.35vw,22px); font-weight: 450; }
+.la .la-button { border-radius: 99px; }
+.la-icon-button { border: none; border-radius: 50%; }
+.la-icon-button svg { width: 26px; height: 26px; stroke-width: 1.5; }
+.la[data-page=forecast] .la-nav {
+  position: absolute; inset: 0 0 auto; border: none; background: none;
+  --ink: #15141a; --ink-soft: #191722; --snow-deep: #ffffff55;
+}
+.la-nav-row, .dusk-grid { width: min(91%, 1600px); margin: auto; }
+.la-nav-row { height: clamp(72px,6vw,108px); }
+.la[data-page=forecast] .la-tabs-bar { display: none; }
+.la[data-page=forecast] .la-button-small, .dusk-actions a {
+  background: linear-gradient(120deg,#a5afff,#b4a5fc); color: #161429; border: none;
+  border-radius: 99px; font-size: clamp(15px,1.3vw,22px); font-weight: 500; padding: .5em 1.15em;
+}
+.la[data-page=forecast] .la-button-small:hover, .dusk-actions a:hover { filter: brightness(1.06); }
+.dusk-hero {
+  color: #141119;
+  background: radial-gradient(ellipse 41% 45% at 10% 48%,#fff1dc88,transparent),
+    url('/almaty-dusk.webp') center 32% / cover no-repeat #edc0ac;
+}
+.dusk-grid {
+  display: grid; grid-template-columns: 42% 55%; justify-content: space-between; align-items: center;
+  min-height: 100svh; padding: clamp(110px,9vw,180px) 0 5vw;
+}
+.dusk-copy h1 { font-size: clamp(56px,5.45vw,102px); font-weight: 410; line-height: 1.02; letter-spacing: -.055em; }
+.dusk-copy p { font-size: clamp(18px,1.67vw,32px); line-height: 1.32; margin: 1.25em 0 1.6em; letter-spacing: -.025em; }
+.dusk-actions {
+  display: inline-flex; align-items: center; gap: 1em; padding: .45em .55em .45em 1.15em;
+  background: #fffaf5ac; border: 1px solid #fffc; border-radius: 99px; backdrop-filter: blur(15px);
+  box-shadow: 0 6px 22px #22203518; font-size: clamp(15px,1.35vw,24px);
+}
+.dusk-actions :is(a,button), .forecast-glass header :is(button,span), .dusk-play { display: flex; align-items: center; gap: .5em; }
+.dusk-actions svg { width: 1.25em; height: 1.25em; stroke-width: 1.6; }
+.dusk-grid button, .dusk-preview button { cursor: pointer; }
+.dusk-grid button:disabled { cursor: wait; opacity: .65; }
+.dusk-copy small { display: block; background: #fff9; width: fit-content; margin-top: 10px; padding: 4px 10px; border-radius: 8px; }
+.forecast-glass {
+  --muted-text: #eeedf6d9;
+  background: linear-gradient(145deg,#352d417d,#181e31cb 70%),#22243760;
+  color: #fffaff; border: 1px solid #fff6; border-radius: clamp(20px,2vw,36px);
+  backdrop-filter: blur(23px); box-shadow: inset 0 1px #fff2,0 20px 65px #14142732;
+  padding: 1.45em 1.9em; font-size: clamp(16px,1.42vw,26px); line-height: 1.35;
+}
+html:not(.dark) .forecast-glass { background: #fff8efcf; color: #252339; --muted-text: #514d60; }
+.forecast-glass header, .dusk-low { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.forecast-glass header { border-bottom: 1px solid #bcbaca75; padding-bottom: 1em; }
+.forecast-glass h2, .dusk-preview h2 { font-size: 1.65em; line-height: 1.25; font-weight: 430; letter-spacing: -.035em; }
+.forecast-glass p { font-size: 1em; color: var(--muted-text); margin-top: .2em; letter-spacing: normal; }
+.forecast-glass header :is(span,button) { background: #b9b7df33; padding: .38em .8em; border-radius: 60px; font-size: .83em; }
+.forecast-glass header span:before, .dusk-low span:before { content: ""; display: inline-block; width: .64em; height: .64em; border-radius: 50%; background: var(--glacier); }
+.dusk-value { font-size: 3.65em; line-height: 1.12; letter-spacing: -.05em; padding: .23em 0 .34em; font-variant-numeric: tabular-nums; }
+.dusk-value p { font-size: .3em; }
+.dusk-trend { position: relative; color: var(--glacier); margin-bottom: 1.25em; }
+.dusk-trend svg { width: 100%; height: clamp(95px,8.6vw,180px); overflow: visible; }
+.dusk-trend div { position: relative; height: 1.5em; color: var(--muted-text); font-size: .76em; }
+.dusk-trend span { position: absolute; transform: translateX(-50%); }
+.dusk-trend span:first-child { transform: none; }
+.dusk-trend span:last-child { transform: translateX(-100%); }
+.dusk-trend input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; }
+.dusk-trend:focus-within { outline: 2px solid var(--glacier); outline-offset: 5px; }
+.dusk-low { border: 1px solid #efb88861; background: #d3894426; color: var(--haze-ink); width: 100%; padding: .7em 1em; border-radius: 12px; font-size: .9em; text-align: left; }
+.dark .dusk-low { color: #ffdbb8; }
+.dusk-low span:before { background: currentColor; margin-right: .7em; }
+.dusk-low b { white-space: nowrap; font-weight: 550; }
+.dusk-preview { display: grid; grid-template-columns: 1fr 2fr; gap: 5%; padding: 84px 0; align-items: center; }
+.dusk-preview p { color: var(--ink-soft); }
+.dusk-preview section { margin: 24px 0; }
+.dusk-preview input { width: 100%; accent-color: var(--glacier); margin: 16px 0; }
+.dusk-preview :is(button,a) { color: var(--glacier); }
+.dusk-mini { height: clamp(330px,32vw,460px); position: relative; isolation: isolate; overflow: hidden; border-radius: 22px; }
+.dusk-mini > span { position: absolute; z-index: 1000; bottom: 24px; left: 18px; padding: 6px; background: var(--snow); }
+@media(max-width: 900px) {
+  .la-nav-row { height: auto; }
+  .la-tabs { justify-content: center; mask-image: none; }
+  .dusk-grid { grid-template-columns: 43% 54%; padding-top: 132px; }
+  .forecast-glass { padding: 1.3em; }
+  .dusk-actions { gap: .6em; font-size: 14px; }
+  .dusk-actions a { font-size: 14px; padding: .45em .65em; }
+}
+@media(max-width: 760px) {
+  .la .la-button-small { display: inline-flex; min-height: 34px; font-size: 13px; }
+  .dusk-grid, .dusk-preview { display: flex; flex-direction: column; gap: 32px; align-items: stretch; }
+  .dusk-grid { padding: 125px 0 32px; justify-content: center; }
+  .dusk-copy h1 { font-size: clamp(46px,10vw,60px); }
+  .dusk-copy p { margin: 16px 0 20px; font-size: 17px; }
+  .dusk-hero { background-position: 39% center; background-image: linear-gradient(#ffe6ca38,#ffdcb282 36%,transparent 64%), url('/almaty-dusk.webp'); }
+  .forecast-glass { font-size: 14px; padding: 1.25em; }
+  .forecast-glass header { gap: 4px; }
+  .forecast-glass h2 { font-size: 1.45em; }
+  .dusk-value { font-size: 3em; }
+  .dusk-trend span:nth-child(even):not(:last-child) { display: none; }
+  .dusk-low { padding: .7em; }
+  .dusk-preview { padding: 48px 0; }
+}
+@media(max-width: 375px) {
+  .dusk-actions, .dusk-actions a { font-size: 12px; }
+  .la-nav-row { column-gap: 2px; }
+}
+.dusk-trend div:has(small) { height: 2.6em; }
+.dusk-trend small { display: block; text-align: center; opacity: .8; }

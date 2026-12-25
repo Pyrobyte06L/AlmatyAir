@@ -20,7 +20,9 @@ const post = (path, payload) => request(path, { method: "POST", body: JSON.strin
 
 export const api = {
   health: () => request("/health"),
-  map: (timeUtc) => request(`/map?time_utc=${encodeURIComponent(timeUtc)}`),
+  summary: () => request("/forecast/summary"),
+  map: (timeUtc, runId) => request(`/map?time_utc=${encodeURIComponent(timeUtc)}` +
+    (runId ? `&run_id=${encodeURIComponent(runId)}` : "")),
   route: (payload) => post("/route", payload),
   compare: (payload) => post("/route/compare", payload),
   loop: (payload) => post("/route/loop", payload),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
-import { PanelLeftClose, PanelLeftOpen, History, House, Layers, MapPin, Moon, Route, Sun } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, History, Layers, MapPin, Moon, Route, Sun } from "lucide-react";
 import "@fontsource-variable/unbounded";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -147,7 +147,7 @@ export default function App({ tab, onTabChange }) {
   const quality = tab === "quality";
   const showDistricts = tab === "map" && mapView === "districts" && districts;
   const fieldOpacity = routing ? opacity / 100 : tab === "place" ? 0.33
-    : tab === "map" && !showDistricts ? 0.42 : 1;
+    : tab === "map" && !showDistricts ? 0.33 : 1;
   const fieldLayer = quality && evaluation
     ? evaluationLayer(evaluation, evaluationView, theme)
     : showDistricts
@@ -159,12 +159,13 @@ export default function App({ tab, onTabChange }) {
   const showHours = Boolean(health && hour && !routing && !quality && !showDistricts);
 
   return (
-    <div className="map-shell relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
+    <div data-tab={tab} className="map-shell relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
       <TabsPrimitive.Root value={tab} onValueChange={onTabChange} className="contents">
         <TabsPrimitive.List
           aria-label="Service sections"
           className="map-nav order-3 flex shrink-0 bg-[var(--rail)] px-1 py-1 md:order-1 md:w-[76px] md:flex-col md:gap-1 md:px-2 md:py-3"
         >
+          <a href="#/" className="dusk-brand hidden md:flex">AlmatyAir</a>
           {TABS.map(({ id, title, icon: Icon }) => (
             <TabsPrimitive.Tab
               key={id}
@@ -175,13 +176,6 @@ export default function App({ tab, onTabChange }) {
               {title}
             </TabsPrimitive.Tab>
           ))}
-          <a
-            href="#/"
-            className="mt-auto hidden flex-col items-center gap-1 rounded-md py-2.5 text-[11px] font-medium text-[var(--rail-foreground)] transition-colors duration-150 hover:bg-[var(--rail-hover)] hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--primary)] md:flex"
-          >
-            <House aria-hidden="true" className="size-5" strokeWidth={1.75} />
-            Home
-          </a>
         </TabsPrimitive.List>
 
         <aside data-collapsed={collapsed} data-expanded={expanded} className="map-card order-2 flex max-h-[55dvh] min-h-0 shrink-0 flex-col border-t bg-[var(--panel)] md:max-h-none md:w-[360px] md:border-t-0 md:border-r">

@@ -216,6 +216,27 @@ def health():
     }
 
 
+@app.get("/forecast/summary")
+def forecast_summary(run_id: str | None = None):
+    """Hourly city medians across grid cells with available PM2.5 estimates."""
+    frame = snapshot(run_id).frame
+    first = frame.iloc[0]
+    if first.kind != "forecast":
+        raise HTTPException(503, "Forecast release unavailable.")
+    # При отсутствии всех оценок оставляем разрыв на графике, а не ноль.
+    south, west, north, east = config.ALMATY_BBOX
+    medians = frame.groupby("time_utc")["pm25"].median()
+    return {
+        "run_id": first.run_id,
+        "issue": first.issue.isoformat(),
+        "map_bounds": [[south, west], [north, east]],
+        "hours": [
+            {"time_utc": hour.isoformat(), "pm25": round(float(value), 1) if pd.notna(value) else None}
+            for hour, value in medians.items()
+        ],
+    }
+
+
 @app.get("/map")
 def map_layer(time_utc: str | None = None, run_id: str | None = None):
     current = snapshot(run_id)

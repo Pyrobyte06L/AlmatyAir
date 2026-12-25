@@ -1,6 +1,6 @@
 // Управление видимостью поля на вкладке маршрутов. Получает час и прозрачность,
 // возвращает новое значение через onOpacity. Открыть в приложении на #/route.
-import { CalendarDays, Layers, X } from "lucide-react";
+import { Clock, Layers, X } from "lucide-react";
 import Legend from "./Legend";
 import { formatHour } from "@/lib/time";
 
@@ -13,8 +13,8 @@ export default function RouteMapControls({ hour, opacity, onOpacity }) {
   return (
     <>
       <div className="route-tools absolute right-3 top-3 z-[1010] flex gap-2 text-sm font-medium">
-        {opacity > 0 && <span className="map-chip"><CalendarDays size={16} />
-          <span className="hidden lg:inline">Forecast · </span>{formatHour(hour)}
+        {opacity > 0 && <span className="map-chip"><Clock size={16} />
+          {formatHour(hour)}
         </span>}
         <button className="map-chip" popoverTarget="route-layers"><Layers size={17} />Layers</button>
       </div>

@@ -1,6 +1,5 @@
-/* Лицевая страница AlmatyAir. Мир: зимний Алматы — снег и хребет наверху, охристая «крышка» смога,
-   город из плиток под ней. Цвета с ролями: снег — фон, тень хребта — текст, охра — смог,
-   бирюза Большого Алматинского озера — действия. Шкала PM2.5 — только для данных */
+/* Общие стили главной, описания проекта и команды.
+   Цвета шкалы PM2.5 хранятся отдельно в lib/colors.js. */
 .la {
   --snow: #f3f6f7;
   --snow-deep: #e6ecee;
@@ -9,10 +8,10 @@
   --rule: #cfd8dc;
   --haze: #b59766;
   --haze-ink: #6f5a37;
-  --glacier: #0e7c8c;
-  --glacier-deep: #0a5f6b;
-  --display: "Unbounded Variable", "Fira Sans", system-ui, sans-serif;
-  --body: "Fira Sans", system-ui, sans-serif;
+  --glacier: #6155ad;
+  --glacier-deep: #54409a;
+  --display: "Geist Variable", system-ui, sans-serif;
+  --body: var(--display);
   --data: "Fira Code", ui-monospace, monospace;
   --on-glacier: #ffffff;
   --ridge-back: #c3cfd4;
@@ -35,16 +34,16 @@
 /* Ночная тема: графитовый город под дымкой, хребет — силуэт с лунным снегом, смог светится охрой от фонарей.
    Переключается кнопкой в шапке (src/lib/theme.js), выбор общий с сервисом */
 .dark .la {
-  --snow: #121413;
-  --snow-deep: #1a1d1c;
-  --ink: #e7ecea;
-  --ink-soft: #a3aca9;
-  --rule: #2e3432;
+  --snow: #191c28;
+  --snow-deep: #222635;
+  --ink: #faf9ff;
+  --ink-soft: #c0bfce;
+  --rule: #393d4f;
   --haze: #a08452;
   --haze-ink: #d9c29a;
-  --glacier: #3fb6c5;
-  --glacier-deep: #8fd8e0;
-  --on-glacier: #0b1a1c;
+  --glacier: #b2a7ff;
+  --glacier-deep: #cdc6ff;
+  --on-glacier: #161429;
   --ridge-back: #232826;
   --ridge-front: #343d3a;
   --ridge-snow: #cfd8d5;
@@ -211,16 +210,6 @@
 }
 
 /* Типографика */
-.la-display {
-  font-family: var(--display);
-  font-weight: 600;
-  font-size: clamp(2.3rem, 4.6vw, 4.1rem);
-  line-height: 1.08;
-  letter-spacing: -0.025em;
-  max-width: 17ch;
-  margin: 0;
-  text-wrap: balance;
-}
 .la-h2 {
   font-family: var(--display);
   font-weight: 600;
@@ -264,74 +253,6 @@
   margin-top: 32px;
 }
 
-/* Обложка: заголовок в чистом воздухе над предгорьями, справа пики, ниже крышка смога и город под ней */
-.la-hero-copy {
-  position: relative;
-  z-index: 3;
-  padding: 72px 0 0;
-}
-.la-stage {
-  position: relative;
-  margin-top: clamp(-300px, -18vw, -120px);
-}
-.la-ridge {
-  display: block;
-  width: 100%;
-  height: clamp(200px, 24vw, 340px);
-}
-.la-lid {
-  position: absolute;
-  inset-inline: 0;
-  top: calc(clamp(200px, 24vw, 340px) - 110px);
-  height: 230px;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in oklab, var(--haze) 0%, transparent),
-    color-mix(in oklab, var(--haze) 62%, transparent) 38%,
-    color-mix(in oklab, var(--haze) 52%, transparent) 58%,
-    color-mix(in oklab, var(--haze) 24%, transparent) 78%,
-    color-mix(in oklab, var(--haze) 0%, transparent)
-  );
-}
-.la-lid::before {
-  content: "";
-  position: absolute;
-  inset: 20% 0 25%;
-  background:
-    radial-gradient(ellipse 22% 60% at 15% 50%, color-mix(in oklab, var(--haze) 45%, transparent), transparent 70%),
-    radial-gradient(ellipse 18% 50% at 48% 40%, color-mix(in oklab, var(--haze) 38%, transparent), transparent 70%),
-    radial-gradient(ellipse 26% 55% at 82% 55%, color-mix(in oklab, var(--haze) 42%, transparent), transparent 70%);
-  background-size: 160% 100%;
-  animation: la-drift 48s ease-in-out infinite alternate;
-}
-@keyframes la-drift {
-  to {
-    background-position: 100% 0;
-  }
-}
-.la-lid span {
-  position: absolute;
-  left: max(24px, calc((100% - 1180px) / 2));
-  top: 82px;
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-.la-city {
-  position: relative;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 260px;
-  gap: 40px;
-  align-items: start;
-  padding-bottom: 72px;
-  background: var(--snow);
-}
-.la-mosaic {
-  margin: 0;
-  margin-top: -70px;
-}
 .la-field {
   position: relative;
   width: 100%;
@@ -363,85 +284,6 @@
   text-align: center;
   padding: 24px;
 }
-.la-readings {
-  display: grid;
-  gap: 28px;
-  margin: 120px 0 0;
-}
-.la-reading dt {
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-}
-.la-reading dd {
-  margin: 2px 0 0;
-  color: var(--ink-soft);
-}
-.la-reading .la-num {
-  font-size: 2rem;
-  color: var(--ink);
-}
-.la-note {
-  color: var(--ink-soft);
-}
-.la-scrub {
-  margin-top: 120px;
-  display: grid;
-  gap: 12px;
-}
-.la-scrub label {
-  font-size: 1rem;
-}
-.la-scrub p {
-  margin: 0;
-  font-size: 0.875rem;
-}
-.la-scrub-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.la-play {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: none;
-  border-radius: 9999px;
-  background: var(--glacier);
-  color: var(--on-glacier);
-  cursor: pointer;
-  transition: background-color 160ms ease-out, transform 160ms ease-out;
-}
-.la-play:hover {
-  background: var(--glacier-deep);
-}
-.la-play:active {
-  transform: scale(0.96);
-}
-.la-scrub input[type="range"] {
-  width: 100%;
-  accent-color: var(--glacier);
-  min-height: 32px;
-  cursor: pointer;
-}
-.la-scale {
-  margin-top: 16px;
-}
-.la-scale-bar {
-  height: 8px;
-  border-radius: 4px;
-}
-.la-scale-ticks {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 6px;
-  font-family: var(--data);
-  font-size: 0.75rem;
-  color: var(--ink-soft);
-}
-
 /* Разделы */
 .la-section {
   padding: 112px 0;
@@ -835,85 +677,6 @@ html[data-nav-dir="back"] .la-page-in {
 
 /* Планшеты и телефоны */
 @media (max-width: 1024px) {
-  .la-city {
-    grid-template-columns: minmax(0, 1fr) 240px;
-  }
-  .la-readings {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    grid-template-columns: repeat(3, auto);
-    justify-content: start;
-    gap: 40px;
-    margin: 0;
-  }
-  .la-scrub {
-    margin-top: 40px;
-  }
-}
-
-@media (max-width: 900px) {
-  .la-nav-row {
-    flex-wrap: wrap;
-    height: auto;
-    gap: 0 16px;
-    padding-top: 10px;
-  }
-  .la-wordmark {
-    margin-right: auto;
-  }
-  .la-tabs {
-    order: 3;
-    flex: 1 0 100%;
-    height: 44px;
-    margin: 4px 0 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .la-tabs a {
-    padding: 0 10px;
-  }
-  /* Справа вкладки растворяются: видно, что строку можно прокрутить */
-  .la-tabs {
-    mask-image: linear-gradient(to right, #000 85%, transparent);
-  }
-}
-
-@media (max-width: 760px) {
-  .la-button-small {
-    display: none;
-  }
-  .la-hero-copy {
-    padding-top: 40px;
-  }
-  .la-stage {
-    margin-top: 24px;
-  }
-  .la-mosaic {
-    margin-top: -40px;
-  }
-  .la-city,
-  .la-split,
-  .la-tool,
-  .la-facts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .la-city {
-    gap: 28px;
-  }
-  .la-mosaic {
-    order: -1;
-  }
-  .la-readings {
-    grid-row: auto;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-  }
-  .la-reading .la-num {
-    font-size: 1.5rem;
-  }
-  .la-scrub {
-    margin-top: 0;
-  }
   .la-tool-flip .la-tool-art {
     order: 0;
   }
@@ -945,11 +708,9 @@ html[data-nav-dir="back"] .la-page-in {
 @media (prefers-reduced-motion: reduce) {
   .la-button,
   .la-tabs a,
-  .la-tabs-bar,
-  .la-play {
+  .la-tabs-bar {
     transition: none;
   }
-  .la-lid::before,
   .la-field-new,
   .la-bar,
   .la-route-draw,
