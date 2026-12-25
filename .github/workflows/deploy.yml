@@ -1,0 +1,49 @@
+# Ручная проверенная выкладка принятого main на сервер AlmatyAir.
+# Вход: выбранный запуск main и секрет SSH; выход: проверенный работающий сервис.
+# Запуск: Actions → Deploy → Run workflow, после успешного CI на том же коммите.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: almatyair-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy main
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require successful CI on the selected main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" > "$RUNNER_TEMP/checks.json"
+          jq -e '
+            [.check_runs[] | select(.app.slug == "github-actions")]
+            | map(select(.name == "Python tests" or .name == "Frontend build" or .name == "Docker build"))
+            | group_by(.name)
+            | map(max_by(.id))
+            | length == 3 and all(.[]; .status == "completed" and .conclusion == "success")
+          ' "$RUNNER_TEMP/checks.json" > /dev/null
+      - name: Deploy and verify on server
+        env:
+          CD_SSH_PRIVATE_KEY: ${{ secrets.CD_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$CD_SSH_PRIVATE_KEY"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$CD_SSH_PRIVATE_KEY" > "$HOME/.ssh/almatyair_cd"
+          printf '%s\n' '107.178.222.201 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFFy+2o576hY/Ik2vRL0RZktrfz+HEYNmR96whNaIhxZ' > "$HOME/.ssh/almatyair_known_hosts"
+          chmod 600 "$HOME/.ssh/almatyair_cd" "$HOME/.ssh/almatyair_known_hosts"
+          ssh -i "$HOME/.ssh/almatyair_cd" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/almatyair_known_hosts" \
+            -o ConnectTimeout=15 cd-almatyair@107.178.222.201 "deploy $GITHUB_SHA"
