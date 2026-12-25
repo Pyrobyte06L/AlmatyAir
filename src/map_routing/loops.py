@@ -151,13 +151,24 @@ def nearby_loops(router, start, distance, max_laps, out, home, seen):
                 continue
             retraced = retraced_share(router, path)
             if retraced <= MAX_REUSED_SHARE:
-                # Дорогую геометрическую проверку делаем только для тех, кто прошёл быструю
-                retraced = max(retraced, parallel_share(lap_line(router, path)))
-            if retraced <= MAX_REUSED_SHARE:
                 yield laps, path, retraced
 
 
-def candidates(router, start, distance, max_laps):
+def reused_share(router, path, retraced):
+    # Повтор рёбер или соседних параллельных улиц: дорогая проверка, вызываем её как можно реже
+    return max(retraced, parallel_share(lap_line(router, path)))
+
+
+def candidates(router, start, distance, max_laps, check_shape=True):
+    """Круги нужной длины. С check_shape=False форму (reused_share) вызывающий код проверяет сам."""
+    for laps, path, retraced in all_loops(router, start, distance, max_laps):
+        if check_shape:
+            retraced = reused_share(router, path, retraced)
+        if retraced <= MAX_REUSED_SHARE:
+            yield laps, path, retraced
+
+
+def all_loops(router, start, distance, max_laps):
     limit = distance * (1 + TOLERANCE)
     @lru_cache(maxsize=None)
     def can_return(node):
@@ -178,54 +189,63 @@ def candidates(router, start, distance, max_laps):
 def plan_loop(exposure, coordinates, distance, max_laps, departure, speed_kmh):
     router = exposure.router
     start = router.snap(coordinates, "A")
-    comparable = []
-    lowest = float("inf")
-    fallback = None
-    evaluated = 0
+    reliable, partial = [], []
 
     def deviation(choice):
         return abs(choice.lap_length * choice.laps - distance)
 
-    for laps, path, retraced in candidates(router, start, distance, max_laps):
+    def well_shaped(choice):
+        choice.retraced = reused_share(router, choice.path, choice.retraced)
+        return choice.retraced <= MAX_REUSED_SHARE
+
+    for laps, path, retraced in candidates(router, start, distance, max_laps, check_shape=False):
         # Время идёт непрерывно: второй круг берёт слои воздуха своего времени.
         score = exposure.score(path * laps, departure, speed_kmh)
         choice = LoopChoice(laps, path, retraced, sum(leg.length for leg in path), score)
-        evaluated += 1
-        value = score["exposure"]
-        if score["reliable_pct"] >= 99.999 and value is not None:
-            lowest = min(lowest, value)
-            if value <= lowest * (1 + EXPOSURE_TOLERANCE):
-                comparable.append(choice)
-        else:
-            # При пробелах сохраняем маршрут с максимальной долей надёжных данных.
-            rank = (-score["reliable_pct"], deviation(choice), retraced, laps)
-            if fallback is None or rank < fallback[0]:
-                fallback = rank, choice
+        complete = score["reliable_pct"] >= 99.999 and score["exposure"] is not None
+        (reliable if complete else partial).append(choice)
 
-    if comparable:
-        finalists = (choice for choice in comparable
-                     if choice.score["exposure"] <= lowest * (1 + EXPOSURE_TOLERANCE))
-        best_rank = None
-        for choice in finalists:
-            turns, straight = measure_loop(router, choice.path, choice.laps)
-            rank = (turns, -straight, choice.score["exposure"], deviation(choice), choice.retraced)
+    # Доза считается быстро, проверка формы — долго. Поэтому идём от самой низкой дозы
+    # и проверяем форму, только пока круг ещё может попасть в допуск к лучшему.
+    lowest = None
+    selected = best_rank = None
+    for choice in sorted(reliable, key=lambda choice: choice.score["exposure"]):
+        value = choice.score["exposure"]
+        if lowest is not None and value > lowest * (1 + EXPOSURE_TOLERANCE):
+            break
+        if not well_shaped(choice):
+            continue
+        if lowest is None:
+            lowest = value
+        turns, straight = measure_loop(router, choice.path, choice.laps)
+        rank = (turns, -straight, value, deviation(choice), choice.retraced)
+        if best_rank is None or rank < best_rank:
+            best_rank, selected = rank, choice
+    status = "optimized"
+
+    if selected is None:
+        # При пробелах сохраняем маршрут с максимальной долей надёжных данных.
+        def coverage_rank(choice):
+            return -choice.score["reliable_pct"], deviation(choice)
+
+        for choice in sorted(partial, key=coverage_rank):
+            if best_rank is not None and coverage_rank(choice) > best_rank[:2]:
+                break
+            if not well_shaped(choice):
+                continue
+            rank = (*coverage_rank(choice), choice.retraced, choice.laps)
             if best_rank is None or rank < best_rank:
-                best_rank = rank
-                selected = choice
-        turns = best_rank[0]
-        status = "optimized"
-    elif fallback is not None:
-        selected = fallback[1]
-        turns, _ = measure_loop(router, selected.path, selected.laps)
+                best_rank, selected = rank, choice
         status = "insufficient_coverage"
-    else:
+    if selected is None:
         raise RouteError("No loop found within 10% of the requested distance. Try another start or distance.")
+    turns, _ = measure_loop(router, selected.path, selected.laps)
 
     route = router.feature(selected.path * selected.laps, start, start, speed_kmh)
     route["geometry"]["coordinates"][-1] = route["geometry"]["coordinates"][0].copy()
     route["properties"].update(
         selected.score, laps=selected.laps, lap_distance_m=round(selected.lap_length, 1),
         target_m=distance, deviation_pct=100 * (selected.lap_length * selected.laps - distance) / distance,
-        retraced_pct=100 * selected.retraced, candidates=evaluated, turns=turns,
+        retraced_pct=100 * selected.retraced, candidates=len(reliable) + len(partial), turns=turns,
     )
     return {"route": route, "status": status, "departure_utc": departure.isoformat()}
