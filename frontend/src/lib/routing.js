@@ -13,9 +13,9 @@ export function formatDuration(seconds) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-// Линии маршрутов: синий цвет интерфейса и тёмно-серый — их нет на шкале PM2.5, поэтому не теряются на сетке
+// Линии маршрутов: лавандовый цвет интерфейса и тёмно-серый — их нет на шкале PM2.5, поэтому не теряются на сетке
 export const ROUTE_STYLES = {
-  recommended: { color: "#0e7c8c", weight: 6, opacity: 0.95 },
+  recommended: { color: "#6350b6", weight: 6, opacity: 0.95 },
   shortest: { color: "#334155", weight: 5, opacity: 0.9, dashArray: "8 8" },
   // кратчайший маршрут, который не попал в заданную длину: только для сравнения
   outside: { color: "#94a3b8", weight: 5, opacity: 0.9, dashArray: "2 8" },

@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 // При разработке фронт работает на :5173, а запросы к API Vite пересылает на FastAPI (:8088,
 // Docker или uvicorn). Для браузера фронт и бэк на одном адресе, поэтому CORS не нужен.
-const API = "http://127.0.0.1:8088";
+const API = process.env.ALMATYAIR_API || "http://127.0.0.1:8088";
 const API_PATHS = ["/health", "/map", "/streets", "/route", "/evaluation", "/forecast", "/address-score", "/clusters"];
 
 export default defineConfig({

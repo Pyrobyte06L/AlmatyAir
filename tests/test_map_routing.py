@@ -110,6 +110,16 @@ class PointForecastTests(unittest.TestCase):
         )
         self.assertEqual(self.forecast_at(x=1000).hours[0].pm25, 28.0)
 
+    def test_city_summary_matches_release_and_skips_missing_cells(self):
+        summary = api.forecast_summary()
+        self.assertEqual(summary["map_bounds"], api.health()["map_bounds"])
+        self.assertEqual(summary["run_id"], api.health()["run_id"])
+        self.assertEqual([row["time_utc"] for row in summary["hours"]], [h.isoformat() for h in self.hours])
+        self.assertEqual([row["pm25"] for row in summary["hours"][:3]], [20.2, 18.0, 28.0])
+        with self.assertRaises(HTTPException) as error:
+            api.forecast_summary("stale")
+        self.assertEqual(error.exception.status_code, 409)
+
     def test_rejects_point_in_grid_gap(self):
         with self.assertRaises(HTTPException) as error:
             self.forecast_at(x=500)

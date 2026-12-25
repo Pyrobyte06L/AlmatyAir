@@ -1,0 +1,5 @@
+<!-- Знак AlmatyAir с двумя вершинами. Используется в шапках главной и карты.
+     Вход — размер из CSS, результат — векторная эмблема. Открыть в браузере. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 24" fill="none" stroke="#aca2ff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2 20Q11 19 16 11Q22 17 31 18M20 14L30 4Q43 14 58 16L44 8"/>
+</svg>

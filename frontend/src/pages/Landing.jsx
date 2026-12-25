@@ -1,17 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Moon, Pause, Play, Sun } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import CityField from "@/components/CityField";
-import { Basin, CheckSketch, ErrorChart, PlaceSketch, Ridge, RouteSketch } from "@/components/LandingArt";
+import { Basin, CheckSketch, ErrorChart, PlaceSketch, RouteSketch } from "@/components/LandingArt";
 import { api } from "@/lib/api";
-import { gradientCss } from "@/lib/colors";
-import { formatHour } from "@/lib/time";
-import { useTheme } from "@/lib/theme";
-// Широкий заголовочный шрифт с кириллицей, как надписи на фасадах алматинского модернизма
-import "@fontsource-variable/unbounded";
-import "./landing.css";
+import DuskForecast from "@/components/DuskForecast";
 
-// Сайт проекта. Идея: зимний Алматы под «крышкой» инверсии. Наверху чистый воздух и хребет,
-// под дымкой — город, где смог плавно растекается по живому прогнозу на 48 часов.
+import { useTheme } from "@/lib/theme";
+import "./landing.css";
+import "./dusk.css";
+
 // Страницы (#/, #/how, #/team) переключаются вкладками в шапке,
 // а на телефоне ещё и свайпом. Сервис открывается по адресам #/map, #/route, #/place, #/quality
 
@@ -41,185 +38,72 @@ const MODELS = [
 const TEAM = ["Miroslav Sklyar", "Denis Shamrikov", "Yevgeniy Frolov"];
 const PLAY_STEP_MS = 900;
 
-const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-// Медиана и 5% самых чистых и грязных ячеек на выбранный час
-function summarize(layer) {
-  const values = layer.features.map((f) => f.properties.pm25).filter((v) => v !== null).sort((a, b) => a - b);
-  if (!values.length) return null;
-  const at = (q) => values[Math.floor(q * (values.length - 1))];
-  return { low: at(0.05), median: at(0.5), high: at(0.95) };
-}
-
-// Активный выпуск прогноза, сетка на выбранный час и проигрывание 48 часов.
-// Сетки кэшируем: ползунок двигают туда-обратно, а при проигрывании заранее грузим следующие часы
-function useForecast() {
+// Каждый час начинаем с действующей части выпуска. Запрашиваем только одну сетку для карты.
+function useForecast(page) {
   const [health, setHealth] = useState(null);
   const [status, setStatus] = useState("loading");
-  const [index, setIndex] = useState(0);
   const [layer, setLayer] = useState(null);
+  const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const cache = useRef(new Map());
-
-  const load = (hour) => {
-    if (!cache.current.has(hour)) cache.current.set(hour, api.map(hour));
-    return cache.current.get(hour);
-  };
+  const [version, setVersion] = useState(0);
+  const hour = health?.hours[index]?.time_utc;
 
   useEffect(() => {
-    api.health()
-      .then((h) => {
-        if (!h) throw new Error("No forecast");
-        setHealth(h);
-      })
-      .catch(() => setStatus("offline"));
-  }, []);
-
-  useEffect(() => {
-    if (!health) return undefined;
-    let alive = true;
-    const hours = health.hours;
-    // Небольшая пауза, чтобы при быстром движении ползунка не грузить каждый промежуточный час
-    const timer = setTimeout(() => {
-      load(hours[index])
-        .then((data) => {
-          if (!alive) return;
-          setLayer(data);
-          setStatus("ready");
-        })
-        .catch(() => alive && setStatus("offline"));
-      if (playing) [1, 2].forEach((k) => load(hours[(index + k) % hours.length]).catch(() => {}));
-    }, layer && !playing ? 120 : 0);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [health, index]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Проигрывание: час за часом по кругу, пока не нажмут паузу или не тронут ползунок
-  useEffect(() => {
-    if (!playing || !health) return undefined;
-    const timer = setInterval(() => setIndex((i) => (i + 1) % health.hours.length), PLAY_STEP_MS);
-    return () => clearInterval(timer);
-  }, [playing, health]);
-
-  const choose = (i) => {
-    setPlaying(false);
-    setIndex(i);
-  };
-  return { health, status, index, setIndex: choose, layer, playing, setPlaying };
-}
-
-// Число плавно доезжает до нового значения, когда меняется час
-function useTween(value, ms = 450) {
-  const [shown, setShown] = useState(value);
-  const from = useRef(value);
-  useEffect(() => {
-    if (value === null || value === undefined) return undefined;
-    if (from.current === null || from.current === undefined || reducedMotion()) {
-      from.current = value;
-      setShown(value);
-      return undefined;
+    let current = true;
+    let nextRefresh = 0;
+    if (page === "team") return;
+    async function refresh() {
+      try {
+        const data = await api.summary();
+        if (!current) return;
+        const now = Date.now();
+        const hours = data.hours.filter(r => Date.parse(r.time_utc) + 3600000 > now);
+        if (!hours.length) {
+          setHealth(null);
+          setStatus("expired");
+          return;
+        }
+        nextRefresh = Math.min(Date.parse(hours[0].time_utc) + 3600000, now + 3600000);
+        setLayer(null);
+        setHealth({ ...data, hours });
+        setStatus("ready");
+        setIndex(0);
+        setPlaying(false);
+      } catch {
+        if (current) { setStatus("error"); setHealth(null); }
+      }
     }
-    const start = performance.now();
-    const a = from.current;
-    let frame = 0;
-    const step = (t) => {
-      const k = Math.min(1, (t - start) / ms);
-      const current = a + (value - a) * (1 - (1 - k) ** 3);
-      from.current = current;
-      setShown(current);
-      if (k < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [value, ms]);
-  return shown;
-}
+    refresh();
+    const timer = setInterval(() => {
+      if (Date.now() >= nextRefresh) refresh();
+    }, 60000);
+    return () => { current = false; clearInterval(timer); };
+  }, [version, page]);
 
-function Reading({ label, value }) {
-  const shown = useTween(value);
-  return (
-    <div className="la-reading">
-      <dt>{label}</dt>
-      <dd>
-        <span className="la-num">{Math.round(shown)}</span> µg/m³
-      </dd>
-    </div>
-  );
-}
+  useEffect(() => {
+    if (!hour || page === "team") return;
+    let current = true;
+    const timer = setTimeout(() => {
+      api.map(hour, health.run_id).then(data => {
+        if (current) { setLayer(data); setStatus("ready"); }
+      }).catch(error => {
+        if (!current) return;
+        if (error.status === 409) setVersion(n => n + 1);
+        else setStatus("error");
+      });
+    }, 90);
+    return () => { current = false; clearTimeout(timer); };
+  }, [hour, health, page]);
 
-function Hero({ forecast, theme }) {
-  const { health, status, index, setIndex, layer, playing, setPlaying } = forecast;
-  const stats = layer ? summarize(layer) : null;
-  const hour = health?.hours[index];
-  return (
-    <section className="la-hero" aria-labelledby="la-title">
-      <div className="la-wrap la-hero-copy">
-        <h1 id="la-title" className="la-display">Find the cleaner air in Almaty, hour by hour</h1>
-        <p className="la-lead">
-          In winter the city sits under a lid of smog. AlmatyAir forecasts PM<sub>2.5</sub> for every 500 m for the next 48 hours
-          and routes your walk, run or ride through the cleaner side of it.
-        </p>
-        <div className="la-actions">
-          <a href="#/map" className="la-button">Open the live map</a>
-          <a href="#/route" className="la-button la-button-quiet">Plan a cleaner route</a>
-        </div>
-      </div>
+  useEffect(() => {
+    if (!playing || !health || page !== "forecast") return;
+    const timer = setInterval(() => setIndex(i => (i + 1) % health.hours.length), PLAY_STEP_MS);
+    return () => clearInterval(timer);
+  }, [playing, health, page]);
 
-      <div className="la-stage">
-        <Ridge />
-        <div className="la-lid" aria-hidden="true">
-          <span>Inversion lid: smoke stays below it</span>
-        </div>
-        <div className="la-wrap la-city">
-          <dl className="la-readings">
-            {stats ? (
-              <>
-                <Reading label="City median" value={stats.median} />
-                <Reading label="Cleanest 5% of the city" value={stats.low} />
-                <Reading label="Dirtiest 5% of the city" value={stats.high} />
-              </>
-            ) : (
-              <p className="la-note">{status === "offline" ? "The live forecast is not available right now." : "Loading the live forecast…"}</p>
-            )}
-          </dl>
-
-          <figure className="la-mosaic">
-            {layer ? (
-              <CityField layer={layer} theme={theme} label={`Almaty coloured by the PM2.5 forecast for ${formatHour(hour)}.`} />
-            ) : (
-              <div className="la-mosaic-empty">{status === "offline" ? "Start the backend to see the city here." : ""}</div>
-            )}
-          </figure>
-
-          <div className="la-scrub">
-            {health && (
-              <>
-                <label htmlFor="la-hour">
-                  Forecast for <strong>{formatHour(hour)}</strong>
-                  <span className="la-muted"> {index === 0 ? "now" : `in ${index} h`}</span>
-                </label>
-                <div className="la-scrub-row">
-                  <button type="button" className="la-play" onClick={() => setPlaying(!playing)}
-                    aria-label={playing ? "Pause the 48-hour forecast" : "Play the 48-hour forecast"}>
-                    {playing ? <Pause aria-hidden="true" size={18} /> : <Play aria-hidden="true" size={18} />}
-                  </button>
-                  <input id="la-hour" type="range" min={0} max={health.hours.length - 1} value={index}
-                    onChange={(e) => setIndex(Number(e.target.value))} />
-                </div>
-                <p className="la-muted">Press play or drag to watch the next 48 hours. Issued {formatHour(health.issue)}.</p>
-              </>
-            )}
-            <div className="la-scale" aria-hidden="true">
-              <div className="la-scale-bar" style={{ background: gradientCss }} />
-              <div className="la-scale-ticks"><span>0</span><span>25</span><span>50</span><span>100</span><span>150+</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
+  return { health, status, index, layer, playing, setPlaying,
+    setIndex: i => { setPlaying(false); setIndex(i); },
+    retry: () => setVersion(n => n + 1) };
 }
 
 function Why() {
@@ -424,7 +308,7 @@ function useSwipe(page) {
   const i = PAGES.findIndex((p) => p.id === page);
   return {
     onTouchStart(e) {
-      if (e.target.closest("input, button, .la-table")) return;
+      if (e.target.closest("input, button, .la-table, .dusk-mini, .dusk-trend")) return;
       const t = e.touches[0];
       start.current = { x: t.clientX, y: t.clientY, time: Date.now() };
     },
@@ -444,7 +328,7 @@ function useSwipe(page) {
 
 export default function Landing({ page = "forecast" }) {
   const [theme, toggleTheme] = useTheme();
-  const forecast = useForecast();
+  const forecast = useForecast(page);
   const swipe = useSwipe(page);
   // Без View Transitions страница въезжает сама (класс la-page-in), с ними анимацией занимается браузер
   const [animated] = useState(() => !document.startViewTransition);
@@ -455,7 +339,7 @@ export default function Landing({ page = "forecast" }) {
   }, [page]);
 
   return (
-    <div className="la">
+    <div className="la" data-page={page}>
       <a href="#la-main" className="la-skip">Skip to content</a>
       <header className="la-nav">
         <nav aria-label="Main" className="la-wrap la-nav-row">
@@ -466,14 +350,14 @@ export default function Landing({ page = "forecast" }) {
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
               {theme === "dark" ? <Sun aria-hidden="true" size={18} /> : <Moon aria-hidden="true" size={18} />}
             </button>
-            <a href="#/map" className="la-button la-button-small">Open the map</a>
+            <a href="#/map" className="la-button la-button-small">Open map ↗</a>
           </div>
         </nav>
       </header>
       <main id="la-main" key={page} className={`la-main ${animated ? "la-page-in" : ""}`} {...swipe}>
         {page === "forecast" && (
           <>
-            <Hero forecast={forecast} theme={theme} />
+            <DuskForecast forecast={forecast} theme={theme} />
             <Why />
           </>
         )}

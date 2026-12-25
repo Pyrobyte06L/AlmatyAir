@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
-// Тёмная тема только для сервиса (карта и панель). Лицевая страница не меняется: класс dark
-// снимаем, когда сервис закрывается. Выбор человека храним в браузере; без выбора берём тему системы
+// Dusk по умолчанию. Выбор темы общий для карты и сайта.
 const KEY = "almatyair-theme";
 
 function initial() {
@@ -9,9 +8,9 @@ function initial() {
     const saved = window.localStorage.getItem(KEY);
     if (saved === "light" || saved === "dark") return saved;
   } catch {
-    // localStorage бывает недоступен (приватный режим) — тогда просто по системе
+    // localStorage бывает недоступен (приватный режим) — используем тему по умолчанию
   }
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "dark";
 }
 
 export function useTheme() {

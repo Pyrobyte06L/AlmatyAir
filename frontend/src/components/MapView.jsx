@@ -21,9 +21,11 @@ const PIN_ICONS = {
 };
 const PIN_TITLES = { a: "Point A", b: "Point B", p: "Selected place" };
 
-// Цвета маршрутов на тёмной подложке: тёмно-серая линия там не видна, бирюза светлее
-const DARK_ROUTE = { "#0e7c8c": "#3fb6c5", "#334155": "#d5dcda", "#94a3b8": "#7f8a87" };
-const routeStyle = (style, theme) => (theme === "dark" ? { ...style, color: DARK_ROUTE[style.color] ?? style.color } : style);
+// На тёмной карте используем светлые варианты тех же линий.
+const DARK_ROUTE = { "#6350b6": "#b8a8ff", "#334155": "#fff1d9", "#94a3b8": "#8991a6" };
+const routeStyle = (style, theme) => theme === "dark"
+  ? { ...style, color: DARK_ROUTE[style.color] ?? style.color }
+  : style;
 
 // Клик по карте: координаты уходят наверх, в App
 function ClickHandler({ onClick }) {
@@ -48,7 +50,7 @@ function FitToRoutes({ routes, bounds, collapsed }) {
       const bottom = routes.length && container.clientWidth >= 1024 ? 120 : 32;
       map.fitBounds(target, {
         paddingTopLeft: [left, routes.length ? Math.min(108, container.clientHeight / 3) : 28],
-        paddingBottomRight: [desktop ? 64 : 30, bottom],
+        paddingBottomRight: [routes.length ? 68 : 30, bottom],
         maxZoom: 16, animate: false,
       });
     }
@@ -70,7 +72,7 @@ function RouteLabel({ route, fraction, onSelect }) {
   const icon = L.divIcon({
     className: "route-time" + (route.style.dashArray ? " alternate" : ""),
     html: duration,
-    iconSize: [70, 30], iconAnchor: [35, 39],
+    iconSize: null, iconAnchor: [0, 39],
   });
   return <Marker position={[lat, lon]} icon={icon} title={duration} eventHandlers={{ click: () => onSelect(route.id) }} />;
 }
@@ -128,7 +130,7 @@ function ProbeEvents({ field, onProbe }) {
 }
 
 // layer — слой поля из src/lib/layers.js: { key, data, value, alpha, color, label, categorical }
-export default function MapView({ bounds, layer, theme, opacity, activeRoute, onSelect, collapsed, points = {}, routes = [], picking, onMapClick }) {
+export default function MapView({ preview = false, bounds, layer, theme, opacity, activeRoute, onSelect, collapsed, points = {}, routes = [], picking, onMapClick }) {
   const [probe, setProbe] = useState(null);
   const grid = useMemo(() => (layer ? buildGrid(layer.data) : null), [layer?.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const field = useMemo(() => {
@@ -139,8 +141,8 @@ export default function MapView({ bounds, layer, theme, opacity, activeRoute, on
 
   return (
     <div style={{ "--field-opacity": opacity }} role="region" aria-label="PM2.5 map of Almaty" className={`relative h-full w-full ${picking ? "picking" : ""}`}>
-      <MapContainer bounds={bounds} zoomSnap={0.25} boundsOptions={{ padding: [24, 24] }} zoomControl={false} className="h-full w-full">
-        <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="© OpenStreetMap contributors · OpenAQ" />
+      <MapContainer scrollWheelZoom={!preview} dragging={!preview} bounds={bounds} zoomSnap={0.25} boundsOptions={{ padding: [24, 24] }} zoomControl={false} className="h-full w-full">
+        <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="© OpenStreetMap contributors · OpenAQ" />
         <ZoomControl position="topright" />
         <FieldOverlay field={field} />
 
@@ -171,7 +173,7 @@ export default function MapView({ bounds, layer, theme, opacity, activeRoute, on
         )}
         <ClickHandler onClick={onMapClick} />
         <ProbeEvents field={field} onProbe={setProbe} />
-        <FitToRoutes routes={routes} bounds={bounds} collapsed={collapsed} />
+        {!preview && <FitToRoutes routes={routes} bounds={bounds} collapsed={collapsed} />}
       </MapContainer>
 
       {probe && (
