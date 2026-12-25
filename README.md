@@ -44,7 +44,7 @@ Two things can trip you up:
 * Run one scheduler per data folder. If you once installed the Linux user timer, turn it off with `systemctl --user disable --now almatyair-forecast.timer` before starting Compose, and let a running job finish. Otherwise the host checkout takes the shared lock first and Docker skips that hour.
 * On Linux the containers write files as UID 1000. If `id -u` prints another number, start with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d`.
 
-The basemap comes from OpenStreetMap tiles, so the browser needs internet access to show streets.
+The basemap comes from OpenStreetMap tiles. The server downloads a tile when someone first opens that place and keeps it in `data/raw/tiles/` for at least a week (up to 500 MB), so streets need internet access only the first time. Do not download tiles in advance: the [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/) forbids it.
 
 ## How the forecast is made
 
@@ -275,6 +275,7 @@ Reports go to `reports/figures/backtest/<mode>/` (change the root with `--output
 | `GET /address-score?lat=&lon=` | Yearly and winter averages, place in the city, district type |
 | `GET /clusters` | District types from KMeans as GeoJSON cells |
 | `GET /streets` | Cached street geometry |
+| `GET /tiles/{z}/{x}/{y}.png` | Basemap tile from the disk cache; outside the Almaty area it redirects to OpenStreetMap |
 | `POST /route` | One route with distance, duration and snapping offsets |
 | `POST /route/compare` | Shortest route, an optional lower-exposure route and the reduction; with `"distance": {"mode": "max" or "around", "km": N}` the best route inside the range |
 | `POST /route/loop` | A closed loop with per-lap and total distance, exposure and coverage |

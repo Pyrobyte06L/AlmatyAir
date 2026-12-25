@@ -2,12 +2,9 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from functools import lru_cache
 from heapq import nsmallest
 from itertools import count
 from math import hypot
-
-import networkx as nx
 
 from src.map_routing.routing import Traversal, distance_tree
 
@@ -32,16 +29,46 @@ class DistanceLimit:
         return self.lower_m - EPSILON_M <= length <= self.upper_m + EPSILON_M
 
 
-def corridor(router, start, finish, upper):
-    @lru_cache(maxsize=None)
-    def allowed(node):
-        attrs = router.graph.nodes[node]
-        x, y = attrs["x"], attrs["y"]
-        lower_bound = hypot(x - start.point.x, y - start.point.y)
-        lower_bound += hypot(x - finish.point.x, y - finish.point.y)
-        return lower_bound <= upper + EPSILON_M
+class Corridor:
+    """Узлы графа, через которые путь A → B ещё укладывается в заданную длину.
 
-    return nx.subgraph_view(router.graph, filter_node=allowed)
+    Заменяет nx.subgraph_view: тот вызывает фильтр при каждом обходе соседей,
+    а здесь соседи узла отбираются один раз и дальше берутся из словаря.
+    """
+
+    def __init__(self, graph, start, finish, upper):
+        self.graph = graph
+        self.nodes = graph.nodes
+        self.start, self.finish = (start.x, start.y), (finish.x, finish.y)
+        self.limit = upper + EPSILON_M
+        self.allowed = {}
+        self.adjacent = {}
+
+    def has_node(self, node):
+        inside = self.allowed.get(node)
+        if inside is None:
+            inside = False
+            if node in self.graph:
+                attrs = self.nodes[node]
+                x, y = attrs["x"], attrs["y"]
+                lower_bound = hypot(x - self.start[0], y - self.start[1])
+                lower_bound += hypot(x - self.finish[0], y - self.finish[1])
+                inside = lower_bound <= self.limit
+            self.allowed[node] = inside
+        return inside
+
+    __contains__ = has_node
+
+    def __getitem__(self, node):
+        neighbors = self.adjacent.get(node)
+        if neighbors is None:
+            neighbors = {other: edges for other, edges in self.graph[node].items() if self.has_node(other)}
+            self.adjacent[node] = neighbors
+        return neighbors
+
+
+def corridor(router, start, finish, upper):
+    return Corridor(router.graph, start.point, finish.point, upper)
 
 
 def simple_path(parts):

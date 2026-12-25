@@ -1,7 +1,6 @@
 """Связь уличных рёбер с сеткой и оценка воздействия во времени."""
 
 from collections import Counter
-from functools import lru_cache
 from itertools import chain
 from math import ceil, floor, hypot
 
@@ -20,6 +19,7 @@ MIN_IMPROVEMENT = 0.01
 class Exposure:
     def __init__(self, router, data):
         self.router = router
+        self.pieces = {}
         cells = data.drop_duplicates("location_id")
         x, y = TO_METRES.transform(cells.lon.to_numpy(), cells.lat.to_numpy())
         self.x0, self.y0 = float(min(x) - CELL_SIZE / 2), float(min(y) - CELL_SIZE / 2)
@@ -43,8 +43,15 @@ class Exposure:
             return []
         return [(line - a) / (b - a) for line in range(floor(min(a, b)) + 1, ceil(max(a, b)))]
 
-    @lru_cache(maxsize=100_000)
     def bind(self, edge):
+        # Помним все рёбра: в кэше меньше графа длинный поиск вытесняет свои же записи.
+        # Кэш живёт вместе с объектом, поэтому после смены выпуска память освобождается.
+        pieces = self.pieces.get(edge)
+        if pieces is None:
+            pieces = self.pieces[edge] = self.cut(edge)
+        return pieces
+
+    def cut(self, edge):
         # Каждую прямую в полилинии режем в точках пересечения линий сетки.
         coords = list(self.router.lines[edge].coords)
         result = []

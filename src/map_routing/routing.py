@@ -87,6 +87,7 @@ class Router:
     def __init__(self, graph):
         self.graph = graph
         self.lines = {}
+        self.full_coordinates = {}
         for u, v, key, edge in graph.edges(keys=True, data=True):
             origin = (graph.nodes[u]["x"], graph.nodes[u]["y"])
             line = edge.get("geometry")
@@ -100,6 +101,16 @@ class Router:
             raise ValueError("The street graph is empty.")
         self.keys = tuple(self.lines)
         self.index = STRtree(list(self.lines.values()))
+
+    def coordinates(self, leg):
+        """Точки участка в метрах. Целые рёбра повторяются в сотнях вариантов, поэтому их точки кэшируем."""
+        line = self.lines[leg.edge]
+        if leg.start != 0 or leg.end != line.length:
+            return list(substring(line, leg.start, leg.end).coords)
+        points = self.full_coordinates.get(leg.edge)
+        if points is None:
+            points = self.full_coordinates[leg.edge] = tuple(line.coords)
+        return points
 
     def snap(self, coordinates, label):
         point = Point(*TO_METRES.transform(*coordinates))

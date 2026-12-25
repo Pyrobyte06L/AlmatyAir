@@ -11,7 +11,6 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from shapely import LineString, get_coordinates, line_interpolate_point
-from shapely.ops import substring
 
 from src.map_routing.routing import RouteError, Traversal, distance_tree
 
@@ -59,13 +58,18 @@ def loop_shape(line, laps):
     return turns, straight
 
 
-def measure_loop(router, path, laps):
+def lap_points(router, path):
+    # Собирает точки одного круга из кусков рёбер графа (координаты в метрах, UTM)
     points = []
     for leg in path:
-        section = substring(router.lines[leg.edge], leg.start, leg.end)
-        for point in section.coords:
+        for point in router.coordinates(leg):
             if not points or point != points[-1]:
                 points.append(point)
+    return points
+
+
+def measure_loop(router, path, laps):
+    points = lap_points(router, path)
     points[-1] = points[0]
     return loop_shape(LineString(points), laps)
 
@@ -92,14 +96,7 @@ def retraced_share(router, legs):
     return max(0, 1 - unique / total)
 
 def lap_line(router, path):
-    # Собирает геометрию одного круга из кусков рёбер графа (координаты в метрах, UTM)
-    points = []
-    for leg in path:
-        section = substring(router.lines[leg.edge], leg.start, leg.end)
-        for point in section.coords:
-            if not points or point != points[-1]:
-                points.append(point)
-    return LineString(points)
+    return LineString(lap_points(router, path))
 
 
 def parallel_share(line):
@@ -110,12 +107,10 @@ def parallel_share(line):
         return 0.0
     offsets = np.arange(0, total, SAMPLE_STEP_M)
     xy = get_coordinates(line_interpolate_point(line, offsets))
-    paired = 0
-    for i, neighbours in enumerate(cKDTree(xy).query_ball_point(xy, PARALLEL_DISTANCE_M)):
-        gaps = np.abs(offsets[neighbours] - offsets[i])
-        gaps = np.minimum(gaps, total - gaps)  # круг замкнут: расстояние по ходу берём кратчайшее
-        if (gaps > PARALLEL_GAP_M).any():
-            paired += 1
+    pairs = cKDTree(xy).query_pairs(PARALLEL_DISTANCE_M, output_type="ndarray")
+    gaps = np.abs(offsets[pairs[:, 0]] - offsets[pairs[:, 1]])
+    gaps = np.minimum(gaps, total - gaps)  # круг замкнут: расстояние по ходу берём кратчайшее
+    paired = len(np.unique(pairs[gaps > PARALLEL_GAP_M]))
     # Каждый повтор находится дважды (туда и обратно), делим пополам,
     # чтобы доля была сравнима с MAX_REUSED_SHARE из retraced_share
     return paired / len(offsets) / 2

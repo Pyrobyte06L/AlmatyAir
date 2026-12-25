@@ -1,17 +1,19 @@
 """Карта выпусков PM2.5 и расчёт маршрутов."""
 
 import json
+import logging
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from math import isfinite
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 from typing import Annotated, Literal
 
 import geopandas as gpd
-import osmnx as ox
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -20,14 +22,67 @@ from src.map_routing.basemap import BASEMAP, Basemap
 from src.map_routing.best_time import find_options, search_day
 from src.map_routing.distance import DistanceLimit
 from src.map_routing.exposure import CELL_SIZE, Exposure
-from src.map_routing import place
+from src.map_routing import place, tiles
 from src.map_routing.loops import plan_loop
 from src.map_routing.release import DIRECTORY, HOUR, RELEASE, TO_METRES, TO_WGS84, utc_hour
 from src.map_routing.routing import SPEED_KMH, RouteError, Router
+from src.map_routing.street_cache import load_graph
 from src.map_routing.streets import PROFILES
 
-app = FastAPI(title="AlmatyAir Map")
 ROUTER_LOAD = Lock()
+RELEASE_LOAD = Lock()
+ESTIMATOR_LOAD = {mode: Lock() for mode in PROFILES.values()}
+RELEASE_CHECK_SECONDS = 10
+
+
+def preload_routers():
+    # Без графов карта и прогноз работают, поэтому ошибка здесь не должна останавливать сервис.
+    for mode in dict.fromkeys(PROFILES.values()):
+        try:
+            router(mode)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Street network %s was not preloaded", mode)
+
+
+def prepare_estimators():
+    current = snapshot()
+    for mode in ESTIMATOR_LOAD:
+        try:
+            estimator(mode, current)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Route estimates for %s were not prepared", mode)
+
+
+def warm_up(stop):
+    # Новый выпуск готовим для маршрутов сразу, как updater его опубликовал, а не на первом запросе.
+    preload_routers()
+    prepared = None
+    while not stop.is_set():
+        try:
+            version = release_version()
+            if version != prepared:
+                prepared = version
+                prepare_estimators()
+        except FileNotFoundError:
+            pass  # Первого выпуска ещё нет, ждём
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("The map release was not prepared for routing")
+        stop.wait(RELEASE_CHECK_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    # Готовим данные в фоне: сайт открывается сразу, а первый маршрут не ждёт полной загрузки.
+    stop = Event()
+    Thread(target=warm_up, args=(stop,), name="warm-up", daemon=True).start()
+    yield
+    stop.set()
+
+
+app = FastAPI(title="AlmatyAir Map", lifespan=lifespan)
+# Сетка PM2.5 в JSON сжимается примерно в 8 раз. Картинки и шрифты Starlette не трогает
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
+app.include_router(tiles.router)
 
 
 class PointInput(BaseModel):
@@ -156,7 +211,9 @@ def snapshot(requested_run=None):
         for _ in range(3):
             version = release_version()
             try:
-                current = release(version)
+                # Без блокировки фон и запрос могли бы прочитать выпуск дважды и готовить разные копии.
+                with RELEASE_LOAD:
+                    current = release(version)
             except ReleaseChanged:
                 continue
             if requested_run is not None and current.frame.run_id.iloc[0] != requested_run:
@@ -185,7 +242,7 @@ def load_router(mode):
     path = DIRECTORY / f"{mode}.graphml"
     if not path.exists():
         raise HTTPException(503, f"Street network unavailable for {mode}.")
-    return Router(ox.load_graphml(path))
+    return Router(load_graph(path))
 
 
 @app.get("/health")
@@ -438,8 +495,14 @@ def streets_at(detail, area):
     return result
 
 
-@lru_cache(maxsize=4)
 def estimator(mode, current):
+    # Запрос во время фоновой подготовки ждёт её, а не строит то же самое второй раз.
+    with ESTIMATOR_LOAD[mode]:
+        return build_estimator(mode, current)
+
+
+@lru_cache(maxsize=4)
+def build_estimator(mode, current):
     return Exposure(router(mode), current.frame)
 
 
